@@ -11,6 +11,7 @@ package main
 //           PromServer.exe -addr :9000  (другой порт)
 //           PromServer.exe -v           (писать в журнал каждое изменение показаний)
 //  Страница состояния: http://<адрес>:8090/  (кто подключён, какие показания)
+//  [1.6] Комнаты: сколько угодно компьютеров с одной и той же станцией (см. hub.go, README).
 // =====================================================================
 
 import (
@@ -28,7 +29,7 @@ import (
 	"time"
 )
 
-const ServerVersion = "PromServer 1.5"
+const ServerVersion = "PromServer 1.6"
 
 var (
 	addr    = flag.String("addr", ":8090", "адрес и порт сервера")
@@ -147,9 +148,10 @@ var statusPage = template.Must(template.New("status").Funcs(template.FuncMap{
 <h2>{{T "Связь диспетчеров АКЖТ ↔ Алгабас"}}</h2>
 {{if .}}
 <table>
-<tr><th>{{T "Станция"}}</th><th>{{T "Связь"}}</th><th>{{T "Адрес"}}</th><th>{{T "С"}}</th><th>{{T "Показания светофоров"}}</th><th>{{T "Направление перегонов"}}</th><th>{{T "Занятость общих участков"}}</th><th>{{T "Изменены"}}</th></tr>
+<tr><th>{{T "Комната"}}</th><th>{{T "Станция"}}</th><th>{{T "ПК"}}</th><th>{{T "Связь"}}</th><th>{{T "Адрес"}}</th><th>{{T "С"}}</th><th>{{T "Показания светофоров"}}</th><th>{{T "Направление перегонов"}}</th><th>{{T "Занятость общих участков"}}</th><th>{{T "Изменены"}}</th></tr>
 {{range .}}
-<tr><td>{{.Name}} <small>({{.Station}})</small></td>
+<tr><td>{{if .Global}}<i>{{T "все комнаты"}}</i>{{else if .Room}}<b>{{.Room}}</b>{{else}}<small>{{T "общая"}}</small>{{end}}</td>
+<td>{{.Name}} <small>({{.Station}})</small></td><td>{{.PC}}</td>
 <td>{{if .Online}}<span class="on">{{T "есть"}}</span>{{else}}<span class="off">{{T "нет"}}</span>{{end}}</td>
 <td>{{.Addr}}</td><td>{{.Since}}</td><td>{{sigs .Signals}}</td><td>{{lines .Lines}}</td><td>{{secs .Sections}}</td><td>{{.Updated}}</td></tr>
 {{end}}

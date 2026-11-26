@@ -37,12 +37,18 @@ type Client struct {
 	conn    *websocket.Conn
 	addr    string
 	station string
+	room    string // [1.6] комната ("" — общая)
+	pc      string // [1.6] имя компьютера
+	global  bool   // [1.6] наблюдатель всех комнат
 
 	send      chan []byte
 	done      chan struct{}
 	closeOnce sync.Once
 	kickMsg   string
 }
+
+// key — [1.6] станция этого подключения на сервере (комната + имя).
+func (c *Client) key() stationKey { return stationKey{c.room, c.station} }
 
 // ServeWS — обработчик /ws.
 func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
@@ -69,6 +75,7 @@ func ServeWS(hub *Hub, w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	c.station = hello.Station
+	c.room, c.pc, c.global = hello.Room, hello.PC, hello.Global
 	hub.Register(c, hello.Name)
 	reason := c.readLoop()
 	hub.Unregister(c, reason)
@@ -92,6 +99,16 @@ func (c *Client) readHello() (*InMessage, error) {
 	}
 	if m.Name == "" {
 		m.Name = m.Station
+	}
+	// [1.6] комната и компьютер
+	if m.Room != "" && !stationIDRe.MatchString(m.Room) {
+		return nil, errf("неправильное имя комнаты %q (латиница a-z, цифры, - и _, до 32 символов)", m.Room)
+	}
+	if m.Global && m.Room != "" {
+		return nil, errors.New(T("наблюдатель (global) видит все комнаты — room указывать не нужно"))
+	}
+	if utf8.RuneCountInString(m.PC) > maxNameLen {
+		return nil, errors.New(T("слишком длинное pc"))
 	}
 	return &m, nil
 }
@@ -133,7 +150,7 @@ func (c *Client) readLoop() string {
 				c.SendJSON(ErrorMessage{Type: TypeError, Message: err.Error()})
 				continue
 			}
-			if err := c.hub.Forward(c, m.To, m.Data); err != nil {
+			if err := c.hub.Forward(c, m.To, m.Room, m.Data); err != nil {
 				c.SendJSON(ErrorMessage{Type: TypeError, Message: err.Error()})
 			}
 		case TypePing:
@@ -196,7 +213,14 @@ func validateEvent(c *Client, m *InMessage) error {
 	if !stationIDRe.MatchString(m.To) {
 		return errf("event: неправильный адресат %q", m.To)
 	}
-	if m.To == c.station {
+	if m.Room != "" && !stationIDRe.MatchString(m.Room) {
+		return errf("event: неправильная комната %q", m.Room)
+	}
+	target := c.room // [1.6] станция пишет в свою комнату, наблюдатель — в названную
+	if c.global {
+		target = m.Room
+	}
+	if m.To == c.station && target == c.room {
 		return errors.New(T("event: нельзя отправить самому себе"))
 	}
 	if len(m.Data) == 0 || len(m.Data) > maxEventBytes || m.Data[0] != '{' {
@@ -299,7 +323,8 @@ func (c *Client) writePump() {
 
 // knownFields — поля снимка, которые сервер разбирает сам; остальные пересылаются как есть.
 var knownFields = map[string]bool{"type": true, "station": true, "name": true, "signals": true, "lines": true,
-	"sections": true, "to": true, "data": true, "online": true, "updated": true}
+	"sections": true, "to": true, "data": true, "online": true, "updated": true,
+	"room": true, "pc": true, "global": true} // [1.6]
 
 // extraFields — [ДОБАВЛЕНО 12.10.2026] поля снимка, которых сервер не знает (например, "routes"):
 // он их не разбирает, а пересылает другим станциям как есть. Так новые данные не требуют новой версии сервера.
