@@ -79,6 +79,12 @@ public class VirtualTrain
     public bool NoLoco;
     /// <summary>Поезд сформирован на станции и предъявлен к осмотру / осмотрен (ПТО).</summary>
     public bool FormedHere, InspectAsked, Inspected;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Вагоны состава впереди локомотива (толкает), иначе сзади (тянет). Разворот меняет.</summary>
+    public bool WagonsAhead;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Отцепленные вагоны на одном участке с локомотивом: этот локомотив
+    /// не проедет сквозь них в сторону LeftDir (там вагоны) — стоит, можно сцепить.</summary>
+    public VirtualTrain LeftBy;
+    public Dir LeftDir;
 }
 
 /// <summary>[ДОБАВЛЕНО 23.10.2026, этап 7] Вагон: номер (первая цифра — род), гружёный / порожний, куда (ПНП станции или транзит).</summary>
@@ -193,6 +199,7 @@ public class TrainSim
         }
         t.Cells.Reverse();
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
+        if (t.Consist.Count > 0) t.WagonsAhead = !t.WagonsAhead;   // [ДОБАВЛЕНО 26.11.2026]
         t.Timer = 0;
         t.Waiting = "";
         il.Say($"Поезд №{t.Number} развёрнут: теперь едет {(t.Dir == Dir.Right ? "→" : "←")}", LogKind.Train);
@@ -272,6 +279,12 @@ public class TrainSim
         }
 
         var head = t.Head;
+        // [ДОБАВЛЕНО 26.11.2026] отцепленные на этом же участке вагоны — с той стороны, куда едем: сквозь них не проехать
+        if (Trains.Any(g => g != t && g.NoLoco && g.LeftBy == t && g.LeftDir == t.Dir && g.Cells.Contains(head)))
+        {
+            Wait(t, $"стоит на {head.Label}: подъехал к вагонам на {head.Label} — можно сцепить");
+            return;
+        }
         var step = next(head, t.Dir);
         if (step == null && TryCut(t, head) is { } cut) step = cut;   // [ДОБАВЛЕНО 21.10.2026, этап 6] взрез
         if (step == null)

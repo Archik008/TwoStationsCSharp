@@ -69,7 +69,138 @@ public static class ShuntUi
         m.Items.Add(new ToolStripMenuItem($"Вагоны без локомотива на {g.Head?.Label}: {g.Consist.Count}, башмаков {have} из {need}") { Enabled = false });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Натурный лист, тормозные башмаки…", null, (_, _) => OpenShunt(g, owner));
+        // [ДОБАВЛЕНО 26.11.2026] добавить вагон к этим, убрать поставленные вагоны
+        if (g.Head is { } at)
+        {
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Добавить грузовой вагон", null, (_, _) => Shunting.PlaceWagon(at, false));
+            m.Items.Add("Добавить пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(at, true));
+            m.Items.Add("Убрать вагоны со схемы", null, (_, _) => Shunting.RemoveGroup(g));
+        }
         return m;
+    }
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 26.11.2026] ЛОКОМОТИВЫ И ВАГОНЫ НА СХЕМЕ, ПОДСКАЗКИ «ПРИЦЕПИТЬСЯ» / «ОТЦЕПИТЬСЯ»
+    //  Схема (Ui/SchemePanel.cs; у АКЖТ — свой SchemePanel.cs) зовёт отсюда: AddPlaceItems — ПКМ по свободному участку,
+    //  AddLocoItems — ПКМ по маневровому, DrawWagonStrip и DrawHints — при рисовании поездов, HintAt и HintClick — мышь.
+    // =================================================================
+
+    /// <summary>Подсказка на схеме у ярлыка локомотива: прицепиться (Couple) или отцепиться, где нарисована.</summary>
+    public record struct Hint(VirtualTrain Train, bool Couple, RectangleF Rect);
+
+    /// <summary>ПКМ по свободному участку: «Поставить локомотив / вагон».</summary>
+    public static void AddPlaceItems(ContextMenuStrip m, TrackSection sec)
+    {
+        var put = new ToolStripMenuItem("Поставить локомотив / вагон");
+        put.DropDownItems.Add("локомотив ←", null, (_, _) => Shunting.PlaceLoco(sec, Dir.Left));
+        put.DropDownItems.Add("локомотив →", null, (_, _) => Shunting.PlaceLoco(sec, Dir.Right));
+        put.DropDownItems.Add(new ToolStripSeparator());
+        put.DropDownItems.Add("грузовой вагон", null, (_, _) => Shunting.PlaceWagon(sec, false));
+        put.DropDownItems.Add("пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(sec, true));
+        m.Items.Add(put);
+    }
+
+    /// <summary>ПКМ по маневровому: ехать / остановиться (по радиосвязи), прицепиться, отцепиться.</summary>
+    public static void AddLocoItems(ContextMenuStrip m, VirtualTrain t, Control owner)
+    {
+        if (t.NoLoco || !t.Shunting) return;
+        m.Items.Add(new ToolStripSeparator());
+        if (t.StopOrder) m.Items.Add("Ехать (по радиосвязи «Продолжайте движение»)", null, (_, _) => Radio.Go(t, t.Number));
+        else m.Items.Add("Остановиться (по радиосвязи)", null, (_, _) => Radio.Stop(t, t.Number));
+        if (Shunting.CanCouple(t)) m.Items.Add("Прицепиться к вагонам", null, (_, _) => Couple(t, owner));
+        if (Shunting.CanUncouple(t))
+        {
+            var un = new ToolStripMenuItem("Отцепиться");
+            FillUncouple(un.DropDownItems, t, owner);
+            m.Items.Add(un);
+        }
+    }
+
+    static void Couple(VirtualTrain t, Control owner)
+    {
+        var err = Shunting.Couple(t);
+        if (err != null) { MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Маневровая работа")); return; }
+        t.StopOrder = true;   // сцепились — стоит, ждёт указания «Ехать»
+    }
+
+    /// <summary>Выбор вагона, с которого отцепить: вагоны от локомотива по порядку.</summary>
+    static void FillUncouple(ToolStripItemCollection items, VirtualTrain t, Control owner)
+    {
+        items.Add(new ToolStripMenuItem($"Отцепить от №{t.Number} — с какого вагона (вагоны от локомотива):") { Enabled = false });
+        items.Add(new ToolStripSeparator());
+        for (int i = 0; i < t.Consist.Count; i++)
+        {
+            int idx = i;
+            var w = t.Consist[i];
+            int n = t.Consist.Count - i;
+            items.Add($"с {i + 1}-го: {w.Number} ({Shunting.KindTitle(w.Kind)}) — отцепить {n} ваг.", null, (_, _) =>
+            {
+                var err = Shunting.Uncouple(t, idx);
+                if (err != null) MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Маневровая работа"));
+            });
+        }
+    }
+
+    /// <summary>Полоска вагонов под ярлыком: коричневые — грузовые, зелёные — пассажирские (до 12, дальше «…»).</summary>
+    public static void DrawWagonStrip(Graphics g, VirtualTrain t, RectangleF label)
+    {
+        if (t.Consist.Count == 0 || !(t.NoLoco || t.Shunting)) return;
+        int n = Math.Min(t.Consist.Count, 12);
+        const float w = 7, gap = 2, h = 5;
+        float total = n * (w + gap) - gap + (t.Consist.Count > n ? 8 : 0);
+        float x = label.X + label.Width / 2 - total / 2, y = label.Bottom + 1;
+        using var fr = new SolidBrush(Color.FromArgb(150, 90, 40));
+        using var ps = new SolidBrush(Color.FromArgb(30, 140, 60));
+        using var pen = new Pen(Color.FromArgb(30, 30, 30), 1f);
+        for (int i = 0; i < n; i++, x += w + gap)
+        {
+            g.FillRectangle(Shunting.IsPassenger(t.Consist[i]) ? ps : fr, x, y, w, h);
+            g.DrawRectangle(pen, x, y, w, h);
+        }
+        if (t.Consist.Count > n)
+            using (var db = new SolidBrush(Color.FromArgb(30, 30, 30))) g.FillRectangle(db, x, y + h - 2, 6, 2);
+    }
+
+    /// <summary>Подсказки справа от ярлыка маневрового: «Прицепиться» (стоит вплотную к вагонам), «Отцепиться…» (стоит с вагонами).</summary>
+    public static void DrawHints(Graphics g, VirtualTrain t, RectangleF label, Font font, List<Hint> into)
+    {
+        float x = label.Right + 4;
+        foreach (bool couple in new[] { true, false })
+        {
+            if (couple ? !Shunting.CanCouple(t) : !Shunting.CanUncouple(t)) continue;
+            string text = L.T(couple ? "Прицепиться" : "Отцепиться…");
+            var size = g.MeasureString(text, font);
+            var r = new RectangleF(x, label.Y, size.Width + 10, label.Height);
+            using var back = new SolidBrush(couple ? Color.FromArgb(255, 215, 0) : Color.FromArgb(255, 165, 70));
+            using var pen = new Pen(Color.FromArgb(60, 40, 0), 1.5f);
+            using var tb = new SolidBrush(Color.FromArgb(30, 20, 0));
+            g.FillRectangle(back, r);
+            g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+            g.DrawString(text, font, tb, r.X + 5, r.Y + (r.Height - size.Height) / 2);
+            into.Add(new Hint(t, couple, r));
+            x = r.Right + 4;
+        }
+    }
+
+    public static Hint? HintAt(List<Hint> hints, PointF p)
+    {
+        foreach (var h in hints)
+            if (h.Rect.Contains(p) && ModelHost.Model.Trains.Trains.Contains(h.Train)) return h;
+        return null;
+    }
+
+    public static string HintTip(Hint h) => h.Couple
+        ? $"Прицепить локомотив №{h.Train.Number} к вагонам рядом (локомотив стоит вплотную)"
+        : $"Отцепить вагоны от локомотива №{h.Train.Number}: выбрать вагон, с которого отцепить";
+
+    /// <summary>Клик по подсказке: прицепиться сразу; отцепиться — меню выбора вагона у мыши.</summary>
+    public static void HintClick(Hint h, Control owner, Point at)
+    {
+        if (h.Couple) { Couple(h.Train, owner); return; }
+        var m = new ContextMenuStrip();
+        FillUncouple(m.Items, h.Train, owner);
+        m.Show(owner, at);
     }
 
     /// <summary>Надпись ПНП у тупика и две лампы: локомотив на ПНП (белая — стоит, синяя — работа), вагоны к уборке (жёлтая).</summary>
@@ -213,7 +344,9 @@ class ShuntForm : Form
         int i = 0;
         foreach (var w in train.Consist)
         {
-            var it = new ListViewItem(new[] { (++i).ToString(), w.Number, Shunting.KindTitle(w.Kind), w.Loaded ? "гружёный" : "порожний", w.State, w.Shoe ? "Б" : "" }) { Tag = w };
+            // [ИЗМЕНЕНО 26.11.2026] у пассажирского вагона графа «Груз» — прочерк
+            var it = new ListViewItem(new[] { (++i).ToString(), w.Number, Shunting.KindTitle(w.Kind),
+                                              Shunting.IsPassenger(w) ? "—" : w.Loaded ? "гружёный" : "порожний", w.State, w.Shoe ? "Б" : "" }) { Tag = w };
             if (w.Shoe) it.ForeColor = Color.DarkRed;
             else if (w.Dest.Length > 0 && !w.Done) it.ForeColor = Color.FromArgb(20, 60, 150);
             else if (w.Done) it.ForeColor = Color.DarkGreen;

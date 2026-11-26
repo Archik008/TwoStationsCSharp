@@ -18,6 +18,14 @@ namespace StationApp.Core;
 //     (к подаче / к уборке), 5 фронтов по роду вагонов по 5 вагонов, погрузка / выгрузка по времени,
 //     журнал сообщений ПНП, лампы «локомотив на ПНП» и «вагоны к уборке»;
 //   • критерии урока: подано вагонов на ПНП, убрано, отправлено местных вагонов.
+//
+//  [ДОБАВЛЕНО 26.11.2026] Подвижной состав на схеме и сцепка по подсказке:
+//   • ПКМ по свободному участку → «Поставить локомотив / вагон»: локомотив (маневровый, стоит), грузовой вагон,
+//     пассажирский вагон (род «пс», номер с 0; на ПНП не подаётся). Вагон на участок с вагонами — добавляется к ним;
+//   • маневровый локомотив стоит вплотную к вагонам — на схеме подсказка «Прицепиться» (Ui/ShuntUi.cs);
+//     стоит с вагонами — подсказка «Отцепиться» с выбором вагона, с которого отцепить;
+//   • сцеп — один VirtualTrain (локомотив и Consist), ездит вместе. WagonsAhead — вагоны впереди локомотива (толкает);
+//     отцепленные на том же участке вагоны не дают локомотиву проехать «сквозь» них (VirtualTrain.LeftBy, LeftDir).
 // =====================================================================
 
 /// <summary>Грузовой фронт ПНП: род вагонов, вагоны на нём, когда кончится операция.</summary>
@@ -57,6 +65,12 @@ public static class Shunting
     {
         ("кр", "крытые", '2'), ("пл", "платформы", '4'), ("пв", "полувагоны", '6'), ("цс", "цистерны", '7'), ("пр", "прочие", '9'),
     };
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Род пассажирского вагона (номер с 0). Не грузовой: фронтов ПНП для него нет.</summary>
+    public const string PassengerKind = "пс";
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Все рода вагонов: грузовые (Kinds — они же фронты ПНП) и пассажирский — в конце.</summary>
+    public static readonly (string code, string title, char digit)[] AllKinds = Kinds.Append((PassengerKind, "пассажирские", '0')).ToArray();
 
     /// <summary>Норма закрепления: вагонов на один тормозной башмак (на станционных путях, площадка).</summary>
     public const int NormWagonsPerShoe = 10;
@@ -102,14 +116,17 @@ public static class Shunting
     //  ВАГОНЫ
     // =================================================================
 
-    public static string KindTitle(string code) => Kinds.FirstOrDefault(k => k.code == code).title ?? code;
+    // [ИЗМЕНЕНО 26.11.2026] Kinds → AllKinds: и пассажирский вагон
+    public static string KindTitle(string code) => AllKinds.FirstOrDefault(k => k.code == code).title ?? code;
 
     static Wagon NewWagon(string kind, string dest)
     {
-        char d = Kinds.First(k => k.code == kind).digit;
+        char d = AllKinds.First(k => k.code == kind).digit;
         string num = d + string.Concat(Enumerable.Range(0, 7).Select(_ => rnd.Next(10)));
-        return new Wagon { Number = num, Kind = kind, Loaded = rnd.Next(2) == 0, Dest = dest };
+        return new Wagon { Number = num, Kind = kind, Loaded = kind != PassengerKind && rnd.Next(2) == 0, Dest = dest };
     }
+
+    public static bool IsPassenger(Wagon w) => w.Kind == PassengerKind;
 
     /// <summary>Грузовой поезд при появлении получает натурный лист: местные вагоны — в голове, за локомотивом.</summary>
     static void OnSpawned(VirtualTrain t) => EnsureConsist(t);
@@ -145,7 +162,8 @@ public static class Shunting
     {
         var l = wagons.ToList();
         if (l.Count == 0) return show ? L.T("вагонов нет") : "вагонов нет";
-        var parts = Kinds.Select(k => (k, n: l.Count(w => w.Kind == k.code), loaded: l.Count(w => w.Kind == k.code && w.Loaded)))
+        // [ИЗМЕНЕНО 26.11.2026] AllKinds (было Kinds — пассажирские вагоны не считались)
+        var parts = AllKinds.Select(k => (k, n: l.Count(w => w.Kind == k.code), loaded: l.Count(w => w.Kind == k.code && w.Loaded)))
                          .Where(x => x.n > 0).Select(x => $"{x.loaded}/{x.n - x.loaded} {(show ? L.T(x.k.code) : x.k.code)}");
         return show ? L.F("{0}, всего {1}", string.Join(", ", parts), l.Count) : $"{string.Join(", ", parts)}, всего {l.Count}";
     }
@@ -210,11 +228,17 @@ public static class Shunting
         if (loco.NoLoco) return "это вагоны без локомотива";
         var g = GroupNear(loco);
         if (g == null) return "рядом нет отцепленных вагонов — подъезжайте вплотную";
+        // [ИЗМЕНЕНО 26.11.2026] вагоны сзади — в хвост состава (было: всегда в голову, и состав «упирался» сам в себя)
+        var ahead = sim.Peek(loco.Head, loco.Dir)?.Section;
+        bool front = g.Cells.Contains(ahead) ||
+                     (g.LeftBy == loco && g.LeftDir == loco.Dir && g.Cells.Intersect(loco.Cells).Any());
+        if (loco.Consist.Count == 0) loco.WagonsAhead = front;
         loco.Consist.AddRange(g.Consist);
         foreach (var c in g.Cells)
         {
             if (loco.Cells.Contains(c)) { c.TrainCount = Math.Max(0, c.TrainCount - 1); continue; }
-            loco.Cells.Insert(0, c);   // вагоны впереди: состав занимает и их участок
+            if (front) loco.Cells.Insert(0, c);   // вагоны впереди: состав занимает и их участок
+            else loco.Cells.Add(c);
         }
         sim.Trains.Remove(g);
         unsecuredSince.Remove(g);
@@ -237,12 +261,23 @@ public static class Shunting
         var cut = loco.Consist.Skip(index).ToList();
         loco.Consist.RemoveRange(index, cut.Count);
         loco.Wagons = loco.Consist.Count;
-        var at = loco.Cells[^1];
+        // [ИЗМЕНЕНО 26.11.2026] вагоны остаются с той стороны локомотива, где были (впереди — толкал, сзади — тянул).
+        // Состав на двух участках — участок вагонов отходит им; на одном — вагоны на том же участке, и локомотив
+        // не проедет сквозь них (LeftBy, LeftDir — Core/TrainSim.cs).
+        bool front = loco.WagonsAhead;
+        var at = front ? loco.Cells[0] : loco.Cells[^1];
         var g = new VirtualTrain { Number = ++groupNo, Dir = loco.Dir, Shunting = true, NoLoco = true, Category = "вагоны" };
         g.Consist.AddRange(cut);
         g.Wagons = cut.Count;
         g.Cells.Add(at);
-        at.TrainCount++;
+        if (loco.Cells.Count > 1) loco.Cells.Remove(at);   // участок переходит вагонам — занятость та же
+        else
+        {
+            at.TrainCount++;
+            g.LeftBy = loco;
+            g.LeftDir = front ? loco.Dir : Opp(loco.Dir);
+        }
+        if (loco.Consist.Count == 0) loco.WagonsAhead = false;
         sim.Trains.Add(g);
         unsecuredSince[g] = Du46.Now;
         il.Say($"Маневровый №{loco.Number}: отцеплено {cut.Count} ваг. на {at.Label} — закрепите тормозными башмаками (норма 1 на {NormWagonsPerShoe} ваг.)", LogKind.Train);
@@ -253,6 +288,77 @@ public static class Shunting
     }
 
     public static int ShoesNeeded(int wagons) => (int)Math.Ceiling(wagons / (double)NormWagonsPerShoe);
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 26.11.2026] ЛОКОМОТИВЫ И ВАГОНЫ НА СХЕМЕ, ПОДСКАЗКИ «ПРИЦЕПИТЬСЯ» / «ОТЦЕПИТЬСЯ»
+    // =================================================================
+
+    static Dir Opp(Dir d) => d == Dir.Right ? Dir.Left : Dir.Right;
+
+    /// <summary>Стоит (остановлен по радиосвязи или ждёт), а не едет.</summary>
+    public static bool Standing(VirtualTrain t) => t.StopOrder || t.Waiting.Length > 0;
+
+    /// <summary>Подсказка «Прицепиться»: маневровый локомотив стоит вплотную к отцепленным вагонам.</summary>
+    public static bool CanCouple(VirtualTrain t) =>
+        t != null && !t.NoLoco && !t.Leaving && t.Shunting && Standing(t) && GroupNear(t) != null;
+
+    /// <summary>Подсказка «Отцепиться»: маневровый локомотив с вагонами стоит.</summary>
+    public static bool CanUncouple(VirtualTrain t) =>
+        t != null && !t.NoLoco && !t.Leaving && t.Shunting && t.Consist.Count > 0 && Standing(t);
+
+    /// <summary>Поставить локомотив: маневровый, без вагонов, стоит (поехать — «Продолжить» по радиосвязи).</summary>
+    public static VirtualTrain PlaceLoco(TrackSection at, Dir dir)
+    {
+        var t = sim.Spawn(at, dir, true);
+        if (t == null) return null;
+        t.StopOrder = true;
+        il.Say($"Локомотив №{t.Number} поставлен на {at.Label} и стоит — «Ехать» в меню локомотива (ПКМ)", LogKind.Train);
+        Training.Note($"Поставлен локомотив №{t.Number} на {at.Label}");
+        Changed?.Invoke();
+        return t;
+    }
+
+    /// <summary>Поставить вагон (грузовой — род случайный, или пассажирский). На участке уже стоят отцепленные
+    /// вагоны — вагон добавляется к ним; иначе участок должен быть свободен. null — поставлен, иначе причина.</summary>
+    public static string PlaceWagon(TrackSection at, bool passenger)
+    {
+        var kind = passenger ? PassengerKind : Kinds[rnd.Next(Kinds.Length)].code;
+        var w = NewWagon(kind, "");
+        var here = sim.Trains.Where(x => !x.Leaving && x.Cells.Contains(at)).ToList();
+        var g = here.Count == 1 && here[0].NoLoco ? here[0] : null;
+        if (g == null)
+        {
+            if (at.Occupied)
+            {
+                il.Say($"Нельзя поставить вагон: участок {at.Label} занят", LogKind.Refuse);
+                return $"участок {at.Label} занят";
+            }
+            g = new VirtualTrain { Number = ++groupNo, Dir = Dir.Right, Shunting = true, NoLoco = true, Category = "вагоны" };
+            g.Cells.Add(at);
+            at.TrainCount++;
+            sim.Trains.Add(g);
+        }
+        g.Consist.Add(w);
+        g.Wagons = g.Consist.Count;
+        il.Say($"На {at.Label} поставлен {(passenger ? "пассажирский" : "грузовой")} вагон {w.Number} (вагонов на участке: {g.Consist.Count})", LogKind.Train);
+        Training.Note($"Поставлен вагон {w.Number} ({KindTitle(kind)}) на {at.Label}");
+        il.ComputeAspects();
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Убрать отцепленные вагоны со схемы (поставленные для упражнения).</summary>
+    public static void RemoveGroup(VirtualTrain g)
+    {
+        if (!g.NoLoco || !sim.Trains.Remove(g)) return;
+        foreach (var c in g.Cells) c.TrainCount = Math.Max(0, c.TrainCount - 1);
+        unsecuredSince.Remove(g);
+        il.Say($"Вагоны ({g.Consist.Count}) убраны с {g.Head?.Label}", LogKind.Train);
+        il.ComputeAspects();
+        il.NotifyChanged();
+        Changed?.Invoke();
+    }
 
     public static void ToggleShoe(VirtualTrain t, Wagon w)
     {
