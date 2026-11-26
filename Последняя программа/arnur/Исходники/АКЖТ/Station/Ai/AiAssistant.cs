@@ -55,6 +55,18 @@ public sealed class AiAssistant : IDisposable
             return kk ? "⚠ ЖИ-ді пайдалану лимиті таусылды. Біраз уақыттан кейін қайта сұраңыз."
                       : "⚠ Лимит использования ИИ исчерпан. Попробуйте спросить позже.";
         if (!string.IsNullOrWhiteSpace(a)) return a;
+        // [ИЗМЕНЕНО 25.11.2026] что именно случилось — после повторов и запасной модели (AiLlm.Problem)
+        switch (llm.Problem)
+        {
+            case "busy": return kk ? "ЖИ қазір бос емес (Google серверлері жүктелген). Бірнеше секундтан кейін қайта сұраңыз."
+                                   : "ИИ сейчас перегружен (серверы Google). Спросите ещё раз через несколько секунд.";
+            case "network": return kk ? "ЖИ-мен байланыс жоқ: интернетті тексеріп, қайта сұраңыз."
+                                      : "Нет связи с ИИ: проверьте интернет и спросите ещё раз.";
+            case "key": return kk ? "Gemini кілті қабылданбады: ai_settings.ini файлындағы GeminiKey жолын тексеріңіз."
+                                  : "Ключ Gemini не принят: проверьте строку GeminiKey в ai_settings.ini.";
+            case "model": return kk ? "Gemini моделі табылмады: ai_settings.ini файлындағы GeminiModel жолын тексеріңіз."
+                                    : "Модель Gemini не найдена: проверьте строку GeminiModel в ai_settings.ini.";
+        }
         LogUnanswered(question, lang);
         return llm.Online
             ? (kk ? "ЖИ жауап бере алмады. Сұрақты басқаша қойып көріңіз." : "ИИ не смог ответить. Попробуйте спросить иначе.")

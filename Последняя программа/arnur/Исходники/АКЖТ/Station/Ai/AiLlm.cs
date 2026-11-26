@@ -40,6 +40,8 @@ public sealed class AiLlm : IDisposable
         "GeminiKey =\r\n" +
         "# Модель Gemini.\r\n" +
         "GeminiModel = gemini-2.5-flash\r\n" +
+        "# Запасная модель: основная перегружена (у Google так бывает) — спрашиваем её. Пусто — без запасной.\r\n" +
+        "GeminiFallbackModel = gemini-2.5-flash\r\n" +
         "# Нейросеть: auto — Gemini, если есть ключ, иначе Ollama; ollama — только Ollama.\r\n" +
         "Provider = auto\r\n";
 
@@ -53,6 +55,8 @@ public sealed class AiLlm : IDisposable
     static readonly string GeminiKey = Env("GEMINI_API_KEY", IniGet("GeminiKey", ""));
     public static readonly string GeminiModel = IniGet("GeminiModel", "gemini-2.5-flash");
     static readonly string GeminiUrl = IniGet("GeminiUrl", "https://generativelanguage.googleapis.com").TrimEnd('/');
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Запасная модель — основная перегружена или не найдена (строки нет в файле — gemini-2.5-flash).</summary>
+    static readonly string GeminiFallback = Ini.TryGetValue("GeminiFallbackModel", out var fb) ? fb.Trim() : "gemini-2.5-flash";
     /// <summary>Спрашивать Gemini (есть ключ и Provider не «ollama»).</summary>
     public static readonly bool UseGemini = GeminiKey.Length > 0 && !IniGet("Provider", "auto").Equals("ollama", StringComparison.OrdinalIgnoreCase);
 
@@ -81,6 +85,10 @@ public sealed class AiLlm : IDisposable
 
     /// <summary>[ДОБАВЛЕНО 24.11.2026] Последний вопрос упёрся в лимит запросов Gemini (HTTP 429). Сбрасывает AiAssistant перед вопросом.</summary>
     public bool LimitHit { get; set; }
+
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Почему последний вопрос остался без ответа: busy — Google перегружен (после повторов),
+    /// network — нет связи, key — ключ не принят, model — модель не найдена, empty — пустой ответ; null — всё хорошо.</summary>
+    public string Problem { get; private set; }
 
     static Dictionary<string, string> ReadIni()
     {
@@ -197,9 +205,66 @@ public sealed class AiLlm : IDisposable
     /// <summary>Лимит запросов Gemini исчерпан (HTTP 429 / RESOURCE_EXHAUSTED).</summary>
     sealed class LimitException : Exception { }
 
-    /// <summary>[ДОБАВЛЕНО 24.11.2026] Запрос к Gemini API (generateContent): системная инструкция, короткий ответ.</summary>
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Ошибка Gemini, после которой повторять бесполезно: ключ не принят, модель не найдена.</summary>
+    sealed class FatalException : Exception
+    {
+        public readonly string Kind;
+        public FatalException(string kind, string msg) : base(msg) { Kind = kind; }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Временный сбой Gemini (перегружен, ошибка сервера, обрыв связи, таймаут) — стоит повторить.</summary>
+    sealed class TransientException : Exception
+    {
+        public readonly string Kind;
+        public TransientException(string kind, string msg) : base(msg) { Kind = kind; }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Запрос к Gemini с повторами: временный сбой — ещё до 3 раз (через 1, 2, 4 с); основная
+    /// модель так и не ответила (перегружена, не найдена) — запасная. Раньше любой сбой (а «503 модель перегружена» у Google
+    /// бывает часто) выключал ИИ на минуту: в чате было «ИИ не подключён», через минуту снова работало.</summary>
     async Task<string> CallGemini(string prompt)
     {
+        var models = new List<string> { GeminiModel };
+        if (GeminiFallback.Length > 0 && !GeminiFallback.Equals(GeminiModel, StringComparison.OrdinalIgnoreCase)) models.Add(GeminiFallback);
+        Exception last = null;
+        foreach (var model in models)
+        {
+            int[] waits = { 1000, 2000, 4000 };
+            for (int attempt = 0; attempt <= waits.Length; attempt++)
+            {
+                try { return await CallGeminiOnce(prompt, model); }
+                catch (TransientException ex)
+                {
+                    last = ex;
+                    LogError(model, ex.Kind + ": " + ex.Message);
+                    if (attempt < waits.Length) await Task.Delay(waits[attempt]);
+                }
+                catch (FatalException ex) when (ex.Kind == "model")
+                {
+                    last = ex;
+                    LogError(model, "model: " + ex.Message);
+                    break;    // эта модель не отвечает вообще — сразу к запасной
+                }
+            }
+        }
+        throw last ?? new TransientException("busy", "нет ответа");
+    }
+
+    /// <summary>[ДОБАВЛЕНО 25.11.2026] Журнал сбоев ИИ — ai_errors.log рядом с программой (без ключа; *.log не в git).</summary>
+    static void LogError(string model, string text)
+    {
+        try
+        {
+            File.AppendAllText(Path.Combine(AppContext.BaseDirectory, "ai_errors.log"),
+                $"{DateTime.Now:dd.MM.yyyy HH:mm:ss} | {model} | {text.Replace("\r", " ").Replace("\n", " ")}\r\n", new UTF8Encoding(false));
+        }
+        catch { }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 24.11.2026] Один запрос к Gemini API (generateContent): системная инструкция, короткий ответ.</summary>
+    async Task<string> CallGeminiOnce(string prompt, string model)
+    {
+        var GeminiModel = model;    // [25.11.2026] модель — основная или запасная
         // у Gemini 2.5 Flash «размышления» отключаем: иначе они съедают предел длины и ответ приходит пустым.
         // [24.11.2026] У других моделей (Gemini 3 и новее) их может быть не отключить — им запас 2048 токенов,
         // краткость держат инструкция и обрезка ответа в чате
@@ -215,8 +280,17 @@ public sealed class AiLlm : IDisposable
         var url = $"{GeminiUrl}/v1beta/models/{Uri.EscapeDataString(GeminiModel)}:generateContent";
         using var req = new HttpRequestMessage(HttpMethod.Post, url) { Content = new StringContent(body, Encoding.UTF8, "application/json") };
         req.Headers.Add("x-goog-api-key", GeminiKey);    // ключ — в заголовке, не в адресе (не попадает в журналы прокси)
-        using var resp = await Http.SendAsync(req);
-        var text = await resp.Content.ReadAsStringAsync();
+        HttpResponseMessage resp;
+        string text;
+        try
+        {
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(45));    // [25.11.2026] долго молчит — повторить
+            resp = await Http.SendAsync(req, cts.Token);
+            text = await resp.Content.ReadAsStringAsync(cts.Token);
+        }
+        catch (OperationCanceledException) { throw new TransientException("busy", "нет ответа 45 с"); }
+        catch (HttpRequestException ex) { throw new TransientException("network", ex.Message); }
+        using var _ = resp;
         if (resp.StatusCode == (HttpStatusCode)429 || text.Contains("RESOURCE_EXHAUSTED"))
         {
             // Google пишет, через сколько повторить («retryDelay»: «37s»); нет — ждём минуту
@@ -224,10 +298,23 @@ public sealed class AiLlm : IDisposable
             limitUntil = DateTime.Now.AddSeconds(m.Success ? Math.Clamp(int.Parse(m.Groups[1].Value), 5, 3600) : 60);
             throw new LimitException();
         }
-        resp.EnsureSuccessStatusCode();
+        // [25.11.2026] прочие ошибки: ключ / модель — повторять бесполезно; перегрузка и ошибки сервера — повторить
+        if (!resp.IsSuccessStatusCode)
+        {
+            string msg = $"HTTP {(int)resp.StatusCode}";
+            try { using var ed = JsonDocument.Parse(text); var e = ed.RootElement.GetProperty("error"); msg += " " + e.GetProperty("status").GetString() + " " + e.GetProperty("message").GetString(); } catch { }
+            if (msg.Length > 300) msg = msg[..300];
+            int code = (int)resp.StatusCode;
+            if (code is 401 or 403 || text.Contains("API_KEY_INVALID") || text.Contains("PERMISSION_DENIED")) throw new FatalException("key", msg);
+            if (code == 404) throw new FatalException("model", msg);
+            if (code >= 500) throw new TransientException("busy", msg);
+            throw new FatalException("model", msg);    // 400 и прочее: запрос не подошёл модели — попробуем запасную
+        }
         using var doc = JsonDocument.Parse(text);
-        if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0) return "";
-        if (!cands[0].TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts)) return "";
+        if (!doc.RootElement.TryGetProperty("candidates", out var cands) || cands.GetArrayLength() == 0)
+            throw new TransientException("empty", "нет кандидатов: " + (text.Length > 200 ? text[..200] : text));
+        if (!cands[0].TryGetProperty("content", out var content) || !content.TryGetProperty("parts", out var parts))
+            throw new TransientException("empty", "пустой ответ, finishReason " + (cands[0].TryGetProperty("finishReason", out var fr) ? fr.GetString() : "?"));
         var sb = new StringBuilder();
         foreach (var p in parts.EnumerateArray())
             if (p.TryGetProperty("text", out var t) && !(p.TryGetProperty("thought", out var th) && th.ValueKind == JsonValueKind.True))
@@ -238,14 +325,21 @@ public sealed class AiLlm : IDisposable
     /// <summary>Ответ нейросети на нужном языке; не тот язык — одна строгая попытка; не вышло — null.</summary>
     public async Task<string> AskAsync(string prompt, AiLang lang)
     {
+        Problem = null;
+        if (UseGemini) Online = true;    // [25.11.2026] с ключом Gemini ИИ «на связи» всегда: сбой — повтор, а не выключение
         if (!Online) return null;
         if (UseGemini && DateTime.Now < limitUntil) { LimitHit = true; return null; }    // [24.11.2026] лимит ещё не восстановился
         try
         {
             var a = await Call(prompt);
             if (a.Length > 0 && !AiText.LangOk(a, lang))
-                a = await Call((lang == AiLang.Kk ? "ЕСКЕРТУ: тек қазақ тілінде жауап бер.\n" : "ВНИМАНИЕ: отвечай только по-русски.\n") + prompt);
-            if (a.Length == 0 || !AiText.LangOk(a, lang)) return null;
+            {
+                var b = await Call((lang == AiLang.Kk ? "ЕСКЕРТУ: тек қазақ тілінде жауап бер.\n" : "ВНИМАНИЕ: отвечай только по-русски.\n") + prompt);
+                if (b.Length > 0 && (AiText.LangOk(b, lang) || UseGemini)) a = b;
+            }
+            // [25.11.2026] у Gemini ответ не на том языке — лучше, чем никакого (раньше — «не смог ответить»)
+            if (a.Length == 0) { Problem = "empty"; return null; }
+            if (!AiText.LangOk(a, lang) && !UseGemini) return null;
             return AiText.Cut(a.Replace("**", ""), UseGemini ? 700 : 900);
         }
         catch (LimitException)
@@ -253,9 +347,12 @@ public sealed class AiLlm : IDisposable
             LimitHit = true;    // сеть есть, просто лимит — Online не сбрасываем
             return null;
         }
-        catch
+        catch (FatalException ex) { Problem = ex.Kind; return null; }
+        catch (TransientException ex) { Problem = ex.Kind; return null; }
+        catch (Exception ex)
         {
-            Online = false;
+            if (UseGemini) { LogError(GeminiModel, "error: " + ex.Message); Problem = "network"; return null; }
+            Online = false;    // Ollama: сервер пропал — проверим через минуту
             checkedAt = DateTime.Now;
             return null;
         }
