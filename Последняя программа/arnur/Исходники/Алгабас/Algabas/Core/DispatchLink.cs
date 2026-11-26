@@ -25,6 +25,13 @@ namespace StationApp.Core;
 //    ← {"type":"state","station":"algabas","online":true,"signals":{...},"lines":{...}}
 //    ← {"type":"event","from":"akzht","data":{...}}
 //    ← {"type":"pong"} / {"type":"error","message":"..."}
+//
+//  [ДОБАВЛЕНО 26.11.2026] КЛАСС: сколько угодно компьютеров с одной и той же станцией (сервер 1.6, «комнаты»).
+//  Программу запускает пускатель «Студент» с ключами командной строки:
+//    --server 192.168.1.5   адрес сервера (вместо сохранённого в настройках; в настройки не пишется)
+//    --room 3               комната — рабочее место класса (латиница a-z, цифры, - и _)
+//  С комнатой hello = {"type":"hello","station":"algabas","name":"...","room":"3","pc":"КАБИНЕТ-07"}: станция видит
+//  только соседей по своей комнате, преподаватель и ДНЦ — все комнаты. Без --room всё как раньше.
 // =====================================================================
 
 /// <summary>Что известно о другой станции.</summary>
@@ -51,6 +58,33 @@ public static class DispatchLink
 
     /// <summary>Кто мы: имя станции для сервера (латиница) и подпись.</summary>
     public static string StationId = "", StationName = "";
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Комната (ключ --room; "" — общая, как раньше) и имя компьютера (для преподавателя).</summary>
+    public static readonly string Room = CleanRoom(Arg("--room"));
+    public static readonly string Pc = Environment.MachineName;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Адрес сервера из ключа --server (программу запустил пускатель «Студент»); null — нет ключа.</summary>
+    public static readonly string ServerArg = Arg("--server");
+    /// <summary>Добавка к заголовку окна: « · комната 3» (без комнаты — пусто).</summary>
+    public static string RoomTitle => Room.Length > 0 ? "  ·  " + L.F("комната {0}", Room) : "";
+
+    /// <summary>Значение ключа командной строки («--room 3» или «--room=3»); null — ключа нет.</summary>
+    static string Arg(string name)
+    {
+        var a = Environment.GetCommandLineArgs();
+        for (int i = 1; i < a.Length; i++)
+        {
+            if (a[i].Equals(name, StringComparison.OrdinalIgnoreCase)) return i + 1 < a.Length ? a[i + 1] : "";
+            if (a[i].StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)) return a[i][(name.Length + 1)..];
+        }
+        return null;
+    }
+
+    /// <summary>Комната для сервера: латиница в нижнем регистре, цифры, - и _ (до 32 знаков); прочее — пусто.</summary>
+    static string CleanRoom(string r)
+    {
+        r = (r ?? "").Trim().ToLowerInvariant();
+        return r.Length is > 0 and <= 32 && r.All(ch => ch is >= 'a' and <= 'z' or >= '0' and <= '9' or '-' or '_') ? r : "";
+    }
 
     /// <summary>Адрес сервера; null — связь выключена.</summary>
     public static string Url { get; private set; }
@@ -195,8 +229,18 @@ public static class DispatchLink
     /// <summary>Включить связь, если в прошлый раз она была включена. Вызывать из окна (нужен поток окна).</summary>
     public static void StartFromSettings()
     {
+        if (StartFromCommandLine()) return;    // [26.11.2026] запустил пускатель «Студент» — его адрес главнее
         var (address, on) = LoadSettings();
         if (on) Start(address);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Включить связь по ключу --server (программу запустил пускатель). false — ключа нет.</summary>
+    public static bool StartFromCommandLine()
+    {
+        if (string.IsNullOrWhiteSpace(ServerArg)) return false;
+        Start(ServerArg);
+        if (Room.Length > 0) Say(L.F("Класс: {0}, компьютер {1}", L.F("комната {0}", Room), Pc), LogKind.Info);
+        return true;
     }
 
     /// <summary>Сосед на связи и прислал показания.</summary>
@@ -276,7 +320,10 @@ public static class DispatchLink
             finally { sendLock.Release(); }
         }
 
-        await Send(JsonSerializer.Serialize(new { type = "hello", station = StationId, name = StationName }));
+        // [ИЗМЕНЕНО 26.11.2026] с комнатой (сервер 1.6) и именем компьютера; старый сервер лишние поля не читает
+        var hello = new Dictionary<string, object> { ["type"] = "hello", ["station"] = StationId, ["name"] = StationName, ["pc"] = Pc };
+        if (Room.Length > 0) hello["room"] = Room;
+        await Send(JsonSerializer.Serialize(hello));
 
         long lastRx = Environment.TickCount64;
         var receiver = ReceiveLoop(ws, session.Token, () => lastRx = Environment.TickCount64);

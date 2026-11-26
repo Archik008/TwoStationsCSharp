@@ -34,12 +34,14 @@ class SchemeStationForm : StationForm
             lay.View.Sections.Count, lay.View.Switches.Count, IL.Signals.Count, lay.TrainRoutes, lay.ShuntRoutes), LogKind.Info);
         foreach (var n in lay.Notes) AddLog(n, LogKind.Aux);
         AddLog("Макет Arduino и связь с соседними станциями для схем из файла пока не подключаются — всё работает на экране.", LogKind.Aux);
+        // [ДОБАВЛЕНО 26.11.2026] программу запустил пускатель «Студент» (ключи --server, --room) — сразу на связь с преподавателем
+        DispatchLink.StartFromCommandLine();
     }
 
     SchemeSettingsForm settings;
 
     /// <summary>Версия «Станции по схеме» — как в журнале изменений CHANGES.md.</summary>
-    const string Version = "2.10";
+    const string Version = "2.13";
 
     /// <summary>[ДОБАВЛЕНО 23.11.2026] Окно с вкладками «О программе» и «О разработчиках».</summary>
     void ShowAbout()
