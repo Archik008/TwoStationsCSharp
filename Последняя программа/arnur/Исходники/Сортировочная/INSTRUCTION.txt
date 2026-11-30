@@ -1,6 +1,6 @@
 «СОРТИРОВОЧНАЯ» (HUMP YARD) PROGRAM — USER GUIDE
 A training classification yard with a hump. You work as the hump yard operator (ДСПГ) and the retarder operator.
-Version 1.1 of 17.11.2026. Russian — ИНСТРУКЦИЯ.txt, Kazakh — НҰСҚАУЛЫҚ.txt (the «Guide» button opens the file
+Version 1.5 of 27.11.2026. Russian — ИНСТРУКЦИЯ.txt, Kazakh — НҰСҚАУЛЫҚ.txt (the «Guide» button opens the file
 in the language of the program). Button names below are given as they appear in the English interface.
 =====================================================================================================
 
@@ -19,7 +19,8 @@ CONTENTS
   11. Wagons that must not be humped («Л», «Е»)
   12. The cut list
   13. Wagons and locomotives
-  14. Work variants: «Hump only» and «Hump + shunting»
+ 13а. Train numbers and transit wagons (the track around the hump)
+  14. Work variants and tasks (Training, Exam, Demonstration, brake skates)
   15. Extra commands: fixing mistakes
   16. Violations and score
   17. Time, language, AI assistant
@@ -89,14 +90,19 @@ CONTENTS
   The trains are training ones, short: 6–10 wagons (so the wagons on the diagram are large and easy to see).
 
   Classification tracks (destinations) and train norms (how many wagons to collect before moving a train out):
-      1 — North               norm 8 wagons
-      2 — East                8
-      3 — South               8
-      4 — West                8
-      5 — Factory             8
-      6 — Port                8
-      7 — Pick-up (local)     5
-      8 — Repair (VChD)       5
+  [CHANGED 27.11.2026] Destinations — as in the «Tasks by variants» (distribution of wagons by destinations):
+      1 — St. M and beyond        norm 8 wagons
+      2 — Section M–N             8
+      3 — St. O and beyond        8
+      4 — Section N–O             8
+      5 — St. M — empties         8
+      6 — St. O — empties         8
+      7 — Local (pick-up)         5
+      8 — Repair (VChD)           5
+
+  [ADDED 27.11.2026] THE TRACK AROUND THE HUMP (teal, at the bottom of the scheme) — from the left throat of the
+  receiving yard under the whole station straight to the departure yard. TRANSIT wagons go along it — wagons that
+  need no sorting (section 13а). They occupy neither the hump nor the classification yard.
 
   Hump profile (as in the design norms for a low-capacity hump, simplified):
       incline to the crest 10‰ — the wagons are uncoupled on it;
@@ -123,8 +129,16 @@ CONTENTS
       reception yard tracks (lunar white — push-up from this track is set);
     • wagons — coloured bars by type (pale — empty), they run on the rails and bend together with the track
       on curves; a red line on a wagon — mark «Л» or «Е»; locomotives — with a coloured stripe;
-    • track labels: «П1 · №2001 · 8 wagons · ready for humping», «1 North · 5/8» (collected / norm;
-      green — the norm is reached).
+    • track labels: «П1 · №3002 · 8 wagons · ready for humping», «1 St. M and beyond · 5/8» (collected / norm;
+      green — the norm is reached);
+    • [27.11.2026] a classification track does not turn red as a whole — only the place where wagons stand is red;
+    • [27.11.2026] HOVER THE MOUSE OVER ANY WAGON (in the receiving yard, on the hump, on tracks, in the departure
+      yard) — its description appears: number, type, loaded or empty, cargo, gross weight and tare, length, the train
+      it came with, destination (or «Transit — around the hump»), rolling (good / bad roller), marks «Л», «Е».
+      A teal stripe on a wagon — a transit wagon.
+  The «Hints: on / off» button (second row, next to «Tasks…») [27.11.2026] — switches ALL hints on and off: the
+    «What to do now» block, button highlighting, pop-up tips, labels on the scheme. The choice is remembered.
+    In the «Exam» there are never hints.
   SIDE VIEW (under the diagram) — the hump profile (height exaggerated): you see the train approach the crest,
     the cuts pass it and roll; above every cut — «number → track · speed km/h»
     (a red label — the cut has no route or is going to the wrong track).
@@ -266,11 +280,33 @@ CONTENTS
   Locomotives: ТЭ33А (freight diesel) and KZ8A (freight electric, two sections) — haul trains;
   ТЭМ18 — a shunting diesel, here the hump locomotive: it pushes trains onto the hump and moves trains out to the
   departure yard.
+  After arrival the train locomotive is uncoupled and goes to the depot ALONG THE RAILS: through the throat, the
+  push-up track and the lead to the ТЭМ18 stand onto the bypass track. If a push-up is going on at that moment (the
+  throat is busy) — it waits at the head of the train until the throat is free.
+
+13а. TRAIN NUMBERS AND TRANSIT WAGONS  [ADDED 27.11.2026]
+----------------------------------------
+  Freight train numbers — as in the train numbering: through 2001–2998, section 3001–3398, pick-up 3401–3498,
+  transfer 3501–3598. Even numbers arrive (№2002, №3004, №3402…), our own trains depart with odd numbers: from
+  the «St. M / St. O and beyond» tracks and the empties — through 2001…, from sections — section 3001…, from
+  local — pick-up 3401…, from repair — transfer 3501….
+  A train arrives as one of three kinds (at random):
+    • through (№2xxx) — ENTIRELY of transit wagons: they are not sorted. After inspection it is taken along the
+      track around the hump straight to the departure yard (keeping its number), there — train loco and departure;
+    • section or pick-up train WITH A TRANSIT GROUP AT THE REAR — wagons are mixed: the ones to sort in front, the
+      transit wagons behind (always at the very end!). First a shunting loco uncouples the rear group and takes it
+      around the hump, then the hump loco is given to the train and the rest is humped;
+    • plain — all wagons are sorted on the hump.
+  In the sheet the transit group is a teal row «bypass · transit — around the hump», it does not go to the hump.
+  Next to the receiving-yard track — the label «transit — take around the hump». Who takes it:
+    «Hump only», «Demo» — by itself; «Hump + shunting», «Training», «Exam» — you: the «Shunting» group →
+    «Transit around the hump…» → track П1–П4 (or the main button «Transit from П… around the hump»). A free track
+    in the departure yard is needed. In «Training» / «Exam» transit not taken for more than 3 min is a violation (−2).
 
 
-14. WORK VARIANTS: «HUMP ONLY» AND «HUMP + SHUNTING»
----------------------------------------------------
-  The «Variant…» list at the top of the window (can be changed at any moment):
+14. WORK VARIANTS AND TASKS
+---------------------------
+  The «Variant:» buttons under the top bar of the window (the pressed one is blue):
     «Hump only» — everything before and after the hump is done by itself: train reception, uncoupling of the train
       locomotive, ПТО inspection (2 min), the hump locomotive coming to the rear of the train, its return after
       humping, moving complete trains out to the departure yard, departure. Your job — push-up and humping.
@@ -279,8 +315,44 @@ CONTENTS
       — «Return hump locomotive» — after humping, from the crest to its stand (otherwise it will not go to the
         next train);
       — «Move train out…» → choose a classification track (when the norm is reached the track label is green).
-      The «What to do now» block prompts these actions as well.
-  If trains are not moved out, the classification tracks fill up.
+    «Training» — you do EVERYTHING, the program checks every step and gives hints in the «What to do now» block.
+      ARS and GAC are off at the start (you may switch them on, but it is better to learn by hand). Your steps:
+      — reception: a train approaches the home signal (a blinking label on the scheme) — in the group «Receiving,
+        brake skates, departure» press «Receive on: П1…П4» (a free track of the receiving yard);
+      — the ПТО inspection runs by itself (2 min), then — hump locomotive to the train, push-up, humping, routes,
+        braking;
+      — brake skates (skid shoes): on an EMPTY classification track the skate is laid before the first cut — the
+        track button in the «Skates on tracks» row (or right click on the track → «Lay brake skate»). On the scheme
+        the skate is an orange wedge at the end of the track. A cut running onto it at no more than 12 km/h is
+        stopped; faster — the skate is knocked off. [27.11.2026] Skates can also be handled with the mouse: in the
+        upper right corner of the SIDE VIEW — «Brake shoes — click: lay / remove», a skate button for each track
+        1–8 (orange — laid); and on the scheme — click the place at the end of the track;
+      — transit wagons (a through train or a rear group) — «Transit around the hump…» (section 13а);
+      — the norm is reached — remove the skate and move the train out to the departure yard;
+      — a train on track О… — «Order locomotive»; the locomotive came and the brakes are tested (the train is
+        «ready to depart») — «▶ Dispatch».
+    «Exam» — like «Training», but without hints: the «What to do now» block, button highlighting and the AI
+      assistant are off. The grade depends on violations.
+    «Demonstration» — the autopilot does everything, the log lines «Autopilot: …» say what it does and why.
+      The panel buttons do not work; time can be sped up. Good to show before the first lesson.
+  «Hump only» ⇄ «Hump + shunting» switch at once; «Training», «Exam», «Demonstration» start a new shift
+  (the program asks). If trains are not moved out, the classification tracks fill up.
+
+  TASKS (LESSONS). The «Tasks…» button — a list of lessons: what to do, in how many minutes, restrictions (for
+  example, ARS is off and cannot be switched on). Type the surname and name, choose a task, «▶ Start task». At the
+  top of the window — the task, the time left and the goals (✓ — done). The lesson ends by itself when the goals are
+  met or the time is over; «Finish task» — earlier. The result (goals, violations, points, grade) is shown in a
+  window and saved as a file to «Documents\Сортировочная — результаты» — it can be given to the teacher. Goals not
+  met — «2».
+  Tasks:
+    1. First humping — «Hump only», ARS and GAC, one train, 20 min.
+    2. Manual braking — ARS off, two trains, no more than 3 violations, 45 min.
+    3. Manual routes — GAC off, two trains, no more than 2 violations, 30 min.
+    4. Cars that must not be humped — «Л» or «Е» in every train, two trains, no more than 1 violation, 45 min.
+    5. Hump and shunting — three trains and one train moved out, 45 min.
+    6. Full cycle (training) — variant «Training»: hump two trains, dispatch one, 50 min.
+    7. Exam: DSPG shift — variant «Exam»: hump three trains, dispatch two, 70 min.
+  A task has the same set of trains for all students — results can be compared.
 
 
 15. EXTRA COMMANDS: FIXING MISTAKES
@@ -312,6 +384,14 @@ CONTENTS
     cut stopped on a braking position                       −3
     short roll: a gap of more than 50 m to the wagons
                (on an empty track — more than 100 m to the end of the track) −2
+  Only in the «Training» and «Exam» variants:
+    a cut went to an empty track without a brake skate              −2
+    the skate was knocked off (run onto at more than 12 km/h)       −5
+    a train waited at the home signal > 3 min with a free receiving track  −3
+    a train waited > 3 min — no train locomotive ordered            −2
+    a train was ready > 3 min but not dispatched                    −3
+    a track overfilled (norm + 4 wagons) — the train not moved out  −3
+    a train moved out short (less than the norm)                    −2
   Grade: 90 points and more — «5», 75 — «4», 60 — «3», less — «2».
   «Not possible: …» in the log is a refused command (the program explains why), no points are taken for it.
   A new shift — the «New shift» button (score and log are reset, the wagons in the trains are different).
@@ -370,12 +450,11 @@ CONTENTS
 
 20. FOR THE TEACHER
 -------------------
-  Suggested order of lessons:
-    1) «Hump only», GAC, ARS on — getting acquainted: working by the «What to do now» block, hump signal,
-       push-up, the list, «Л» / «Е».
-    2) The same without ARS — manual braking with retarders (the main skill of a hump operator).
-    3) Manual route setting.
-    4) «Hump + shunting» — full work of the ДСПГ with their own hump locomotive and moving trains out.
+  Suggested order of lessons — tasks 1–7 (the «Tasks…» button, section 14): from getting acquainted with ARS and
+  GAC to the exam. Before the first lesson you can show the «Demonstration» variant. The student types the surname,
+  the lesson result is saved to «Documents\Сортировочная — результаты» (file name — date, student, task).
+  Your own tasks — in the source Исходники\Сортировочная\Sortirovka\Yard\YardTasks.cs (list All: variant,
+  minutes, goals, ARS / GAC, «Л» / «Е», the number of the train set).
   Texts of the AI assistant — the Knowledge folder next to the program (Справка_по_интерфейсу.txt, Глоссарий.txt,
   Подсказки_по_ошибкам.txt): they can be extended, the program re-reads them by itself. Questions the assistant
   found no answer to are written to Knowledge\_Вопросы_без_ответа.txt.
@@ -383,7 +462,7 @@ CONTENTS
   Исходники\Сортировочная\Sortirovka\Yard\YardSim.cs (at the start of class YardSim and in MakeTrain), the profile
   and track lengths — Yard\YardLayout.cs.
   NOT yet available: a link with the «Преподаватель» (teacher) program (tasks, faults, student screen), the Arduino
-  model, the third braking position and skid shoes, links with neighbouring stations.
+  model, the third braking position, a task editor, links with neighbouring stations.
 
 Sources: Instruction on signalling in railway transport of the Republic of Kazakhstan (hump and shunting signals,
 cl. 98–99); the articles «Сортировочная станция» and «Сортировочная горка» (Wikipedia, «Наш транспорт» — after the

@@ -32,4 +32,8 @@
     </ItemGroup>
   </Target>
 
+  <!-- [ДОБАВЛЕНО 26.11.2026] окно «Разработчики» — общее для всех программ -->
+  <ItemGroup>
+    <Compile Include="..\..\Общее\DevelopersForm.cs" Link="Shared\DevelopersForm.cs" />
+  </ItemGroup>
 </Project>

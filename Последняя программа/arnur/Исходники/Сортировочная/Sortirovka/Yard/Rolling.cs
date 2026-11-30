@@ -100,6 +100,19 @@ public static class Rolling
         Body = Color.FromArgb(40, 130, 70), Stripe = Color.FromArgb(240, 200, 40)
     };
     public static readonly LocoKind[] Train = { TE33A, KZ8A };
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Какие грузы возят вагоны этого рода (для описания вагона при наведении мыши).</summary>
+    public static string[] Cargos(WagonKind k) =>
+        k == Covered ? new[] { "зерно в мешках", "мука", "бытовая техника", "сахар", "стройматериалы в упаковке" }
+        : k == Gondola ? new[] { "уголь каменный", "металлолом", "щебень", "руда железная", "кокс" }
+        : k == Flat ? new[] { "лесоматериалы", "металлопрокат", "трубы", "строительная техника", "железобетонные изделия" }
+        : k == Container ? new[] { "контейнеры 40 футов", "контейнеры 20 футов" }
+        : k == Tank ? new[] { "нефть", "дизельное топливо", "бензин", "мазут" }
+        : k == Hopper ? new[] { "пшеница", "ячмень", "цемент", "минеральные удобрения" }
+        : k == Reefer ? new[] { "мясо мороженое", "фрукты", "молочные продукты", "рыба мороженая" }
+        : k == GasTank ? new[] { "сжиженный газ (пропан)" }
+        : k == Service ? new[] { "проводники, сопровождающие груз" }
+        : new[] { "груз" };
 }
 
 public sealed class Wagon
@@ -113,6 +126,12 @@ public sealed class Wagon
     public double W0;
     /// <summary>Путь сортировочного парка по плану формирования (1–8).</summary>
     public int Dest;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Груз (пусто — порожний).</summary>
+    public string Cargo = "";
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Транзитный вагон: не сортируется, идёт в обход горки прямо в парк отправления.</summary>
+    public bool Transit;
+    /// <summary>Номер поезда, с которым вагон пришёл.</summary>
+    public int TrainNo;
     public double Length => Kind.Length;
     public string Mark => Kind.Mark;
     public override string ToString() => $"{Number} {Kind.Name} {(Loaded ? "гружёный" : "порожний")}";
@@ -156,7 +175,11 @@ public sealed class Cut
     /// <summary>На какой путь въехал (0 — ещё не въехал).</summary>
     public int Track;
     public double ForcedV;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Наехал на тормозной башмак: где остановится (0 — не наезжал).</summary>
+    public double ShoeStop;
     public bool Reported, StopChecked, Escort;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Транзитная группа в хвосте состава: на горку не идёт, её уводят в обход горки.</summary>
+    public bool Transit;
     /// <summary>Порядковый номер поезда, из которого отцеп.</summary>
     public int TrainNo;
 

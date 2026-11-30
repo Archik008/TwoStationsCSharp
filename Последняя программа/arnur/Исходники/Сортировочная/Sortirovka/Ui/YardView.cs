@@ -2,6 +2,9 @@
 using StationApp.Core;
 using StationApp.Yard;
 
+using Aspect = StationApp.Yard.Aspect;
+using Wagon = StationApp.Yard.Wagon;
+
 namespace StationApp.Ui;
 
 // =====================================================================
@@ -24,6 +27,12 @@ public sealed class YardView : Control
     float scale = 1, ox, oy;
     PointF mouse = new(-100, -100);
     string hover;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Вагон под мышью — описание: род, груз, масса, назначение, транзит.</summary>
+    Wagon hoverWagon;
+    /// <summary>[27.11.2026] Подсказки на схеме (кнопка «Подсказки» в окне; в «Экзамене» — нет).</summary>
+    public bool Hints = true;
+    /// <summary>[27.11.2026] Тормозные башмаки на виде сбоку: где кнопка пути k.</summary>
+    readonly RectangleF[] shoeRects = new RectangleF[Lay.Tracks + 1];
 
     static readonly Color Bg = Color.FromArgb(27, 31, 36), Free = Color.FromArgb(126, 134, 145), Busy = Color.FromArgb(229, 72, 59),
         Dim = Color.FromArgb(58, 64, 72), Txt = Color.FromArgb(200, 205, 211), TxtDim = Color.FromArgb(130, 137, 146),
@@ -52,11 +61,13 @@ public sealed class YardView : Control
         g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
         g.TranslateTransform(ox, oy);
         g.ScaleTransform(scale, scale);
-        DrawStatic(g);
+        // [ИЗМЕНЕНО 24.11.2026] у горки из файла редактора парки, светофоры и подписи — по её схеме (G.*)
+        if (Lay.Cur.Builtin) DrawStatic(g); else DrawStaticGeo(g);
         DrawHump(g);
-        DrawSignals(g);
+        if (Lay.Cur.Builtin) DrawSignals(g); else DrawSignalsGeo(g);
         DrawVehicles(g);
-        DrawLabels(g);
+        if (Lay.Cur.Builtin) DrawLabels(g); else DrawLabelsGeo(g);
+        DrawStrict(g);
         DrawProfile(g);
         DrawHover(g);
     }
@@ -105,6 +116,9 @@ public sealed class YardView : Control
         for (int a = 1; a <= Lay.ArrTracks; a++) Poly(g, Dim, 2, new(108, 296), new(118, Lay.ArrY(a)), new(132, Lay.ArrY(a)));
         Poly(g, Dim, 3, new(490, 296), Lay.DepotGate);
         Poly(g, Dim, 3, Lay.DepotGate, new(490, 404), new(1596, 404), new(1596, Lay.DepY(1)));
+        // [ДОБАВЛЕНО 27.11.2026] путь в обход горки — транзитные вагоны прямо в парк отправления
+        DrawTransitTrack(g);
+        Label(g, "путь в обход горки (транзит, без переработки)", F11, TransitCol, 760, Lay.Cur.TransitY + 1, true);
         using (var b = new SolidBrush(Color.FromArgb(40, 46, 54))) g.FillRectangle(b, 290, 344, 180, 40);
         using (var p = new Pen(Dim, 2)) g.DrawRectangle(p, 290, 344, 180, 40);
         Label(g, "Депо (ТЧ)", F13, TxtDim, 380, 355, true);
@@ -125,11 +139,28 @@ public sealed class YardView : Control
         }
     }
 
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Путь в обход горки: занят — когда по нему идут транзитные вагоны.</summary>
+    static readonly Color TransitCol = Color.FromArgb(70, 170, 175);
+    void DrawTransitTrack(Graphics g)
+    {
+        var col = Sim.TransitBusy ? Color.FromArgb(150, TransitCol) : Color.FromArgb(70, 110, 115);
+        foreach (var p in Lay.Cur.TransitTracks()) if (p.Length > 1) Poly(g, col, 3, p);
+    }
+
     void DrawHump(Graphics g)
     {
         bool blink = Environment.TickCount / 250 % 2 == 0;
         foreach (var e in Sim.Edges)
         {
+            // [ИЗМЕНЕНО 27.11.2026] сортировочный путь занят не весь: красным — только там, где стоят вагоны
+            if (e.S0 >= Lay.STrack && e.Sw == null && e.Lo == e.Hi)
+            {
+                Poly(g, Free, 4, Lay.Line(e.S0, e.S1, e.Lo));
+                foreach (var (b0, b1, lo, hi) in Sim.Bodies())
+                    if (lo <= e.Lo && hi >= e.Lo && b1 > e.S0 && b0 < e.S1)
+                        Poly(g, Busy, 5, Lay.Line(Math.Max(b0 - 1, e.S0), Math.Min(b1 + 1, e.S1), e.Lo));
+                continue;
+            }
             bool occ = Sim.Occupied(e);
             Color c = occ ? Busy : Free;
             float w = e.S0 >= Lay.STrack ? 4 : 5;
@@ -137,8 +168,8 @@ public sealed class YardView : Control
             if (e.Sw == null) { Poly(g, c, w, Lay.Line(e.S0, e.S1, e.Lo)); continue; }
             var sw = e.Sw;
             Poly(g, c, w, Lay.Line(e.S0, sw.S, e.Lo));
-            var plus = Lay.Line(sw.S, e.S1, sw.Lo);
-            var minus = Lay.Line(sw.S, e.S1, sw.Mid + 1);
+            var plus = Lay.Line(sw.S, e.S1, sw.Track(true));
+            var minus = Lay.Line(sw.S, e.S1, sw.Track(false));
             if (sw.Throwing) { Poly(g, Dim, w, plus); Poly(g, Dim, w, minus); }
             else if (sw.Plus) { Poly(g, Dim, w, minus); Poly(g, c, w, plus); }
             else { Poly(g, Dim, w, plus); Poly(g, c, w, minus); }
@@ -158,7 +189,7 @@ public sealed class YardView : Control
             using (var pen = new Pen(c, 11)) g.DrawLines(pen, pts);
             Poly(g, Color.FromArgb(30, 30, 30), 2, pts);
             var mid = pts[pts.Length / 2];
-            float dy = r.Lo == 5 ? 10 : -27;
+            float dy = Lay.Cur.Builtin && r.Lo == 5 ? 10 : -27;
             Label(g, $"{r.Name}: {(r.Step == 0 ? "О" : r.Step.ToString())}", F12, r.Step == 0 ? Txt : c, mid.X, mid.Y + dy, true);
         }
         // номера стрелок
@@ -246,6 +277,8 @@ public sealed class YardView : Control
         var c = w.Loaded ? w.Kind.Body : Blend(w.Kind.Body, Bg, 0.45f);
         BodyPath(g, pts, c, WagonW, sel);
         if (w.Mark != "") BodyPath(g, pts, Color.FromArgb(220, 30, 30), 4);
+        else if (w.Transit) BodyPath(g, pts, TransitCol, 3);   // [27.11.2026] транзитный — бирюзовая полоса
+        if (w == hoverWagon) BodyPath(g, pts, Color.FromArgb(120, 255, 255, 255), 2);
     }
 
     void LocoOnScheme(Graphics g, LocoKind k, double front, int track, int arr)
@@ -304,7 +337,7 @@ public sealed class YardView : Control
         {
             var dt = Sim.Dep[d];
             if (dt.Wagons.Count == 0) continue;
-            float y = Lay.DepY(d), x = 1586;
+            float y = Lay.DepY(d), x = Lay.Cur.DepX1 - 2;
             if (dt.State is DepState.BrakeTest or DepState.Ready && dt.Loco != null)
             {
                 float l = (float)(dt.Loco.Length * Lay.SceneScale);
@@ -315,8 +348,9 @@ public sealed class YardView : Control
             foreach (var w in dt.Wagons)
             {
                 float l = (float)(w.Length * Lay.SceneScale);
-                if (x - l < 1432) break;
+                if (x - l < Lay.Cur.DepX0 + 2) break;
                 Body(g, new(x - l, y), new(x, y), w.Loaded ? w.Kind.Body : Blend(w.Kind.Body, Bg, 0.45f), WagonW);
+                if (w == hoverWagon) Body(g, new(x - l, y), new(x, y), Color.FromArgb(120, 255, 255, 255), 2);
                 x -= l;
             }
         }
@@ -331,7 +365,11 @@ public sealed class YardView : Control
                 if (pts[0].X <= Lay.W || pts[^1].X <= Lay.W)
                 {
                     if (loco != null) { BodyPath(g, pts, loco.Body, LocoW); BodyPath(g, pts, loco.Stripe, 3); }
-                    else BodyPath(g, pts, wagon.Loaded ? wagon.Kind.Body : Blend(wagon.Kind.Body, Bg, 0.45f), WagonW);
+                    else
+                    {
+                        BodyPath(g, pts, wagon.Loaded ? wagon.Kind.Body : Blend(wagon.Kind.Body, Bg, 0.45f), WagonW);
+                        if (wagon.Transit) BodyPath(g, pts, TransitCol, 3);
+                    }
                 }
                 d -= len + 0.6;
             }
@@ -363,11 +401,13 @@ public sealed class YardView : Control
                 ArrState.LocoComing => "заезд горочного локомотива",
                 ArrState.Ready => "готов к роспуску",
                 ArrState.Pushing => "надвиг",
+                ArrState.WaitTransit => "транзит — увести в обход горки",
+                ArrState.TransitOut => "транзит уходит в обход горки",
                 _ => "",
             };
             Label(g, "П" + a, F13, Txt, 152, y - 19);
             string info = at.Train != null ? $"{at.Train.Name} · {at.Train.WagonCount} " + L.T("ваг.") + " · " + L.T(st) : L.T(st);
-            Label(g, info, F11, at.State == ArrState.Ready ? Color.FromArgb(120, 220, 120) : TxtDim, 178, y - 17);
+            Label(g, info, F11, at.State == ArrState.Ready ? Color.FromArgb(120, 220, 120) : at.State is ArrState.WaitTransit or ArrState.TransitOut ? TransitCol : TxtDim, 178, y - 17);
         }
         for (int d = 1; d <= Lay.DepTracks; d++)
         {
@@ -379,12 +419,193 @@ public sealed class YardView : Control
                 DepState.Filling => "вывод состава",
                 DepState.WaitLoco or DepState.LocoComing => "ждёт локомотив",
                 DepState.BrakeTest => "опробование тормозов",
+                DepState.Ready => "готов к отправлению",
                 DepState.Leaving => "отправление",
                 _ => "",
             };
             Label(g, "О" + d, F13, Txt, 1432, y - 19);
             if (st != "") Label(g, (dt.TrainNo > 0 ? "№" + dt.TrainNo + " · " : "") + L.T(st), F11, TxtDim, 1456, y - 17);
         }
+    }
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 24.11.2026] ГОРКА ИЗ ФАЙЛА РЕДАКТОРА: парки, светофоры, подписи — по схеме горки (YardGeo)
+    // =================================================================
+    static YardGeo G => Lay.Cur;
+
+    void DrawStaticGeo(Graphics g)
+    {
+        foreach (var (t, p, big) in G.Labels) Label(g, t, big ? F15 : F11, TxtDim, p.X, p.Y, true);
+        foreach (var d in G.Decor) if (d.Length > 1) Poly(g, Dim, 3, d);
+        // парк приёма
+        for (int a = 1; a <= Lay.ArrTracks; a++)
+        {
+            bool busy = Sim.Arr[a].Train != null || Sim.Arr[a].State == ArrState.Arriving;
+            if (G.ArrBody[a]?.Length > 1) Poly(g, busy ? Color.FromArgb(150, Busy) : Free, 4, G.ArrBody[a]);
+            bool route = Sim.Pushing != null && Sim.Pushing.Arr == a;
+            if (G.ArrLead[a]?.Length > 1) Poly(g, route ? Lunar : Free, route ? 4 : 3, G.ArrLead[a]);
+        }
+        // путь надвига
+        bool pushBusy = Sim.Pushing != null && Sim.Pushing.Head > Lay.SPushTrack - 5;
+        if (G.PushTrack.Length > 1) Poly(g, pushBusy ? Busy : Sim.Pushing != null ? Lunar : Free, 4, G.PushTrack);
+        // обходной путь, стоянка горочного локомотива, депо
+        float x0 = Enumerable.Range(1, Lay.ArrTracks).Min(a => Lay.At(Lay.SArrTail, 1, a).X) - 30;
+        Poly(g, Dim, 3, new(x0, G.BypassY), new(G.HumpLocoPark.X - 20, G.BypassY), G.HumpLocoPark);
+        Poly(g, Dim, 3, new(G.DepotGate.X + 20, G.BypassY), G.DepotGate);
+        // [27.11.2026] съезды из горловины парка приёма к обходному пути — по ним поездной локомотив уходит в депо
+        for (int a = 1; a <= Lay.ArrTracks; a++) { var f = Lay.At(Lay.SArrFront, 1, a); Poly(g, Dim, 2, new(f.X + 20, f.Y), new(f.X + 40, G.BypassY)); }
+        DrawTransitTrack(g);
+        Label(g, "путь в обход горки (транзит, без переработки)", F11, TransitCol, Lay.W / 2, G.TransitY + 1, true);
+        using (var b = new SolidBrush(Color.FromArgb(40, 46, 54))) g.FillRectangle(b, G.Depot);
+        using (var p = new Pen(Dim, 2)) g.DrawRectangle(p, G.Depot.X, G.Depot.Y, G.Depot.Width, G.Depot.Height);
+        Label(g, "Депо (ТЧ)", F13, TxtDim, G.Depot.X + G.Depot.Width / 2, G.Depot.Y + 11, true);
+        Label(g, "стоянка ТЭМ18", F11, TxtDim, G.HumpLocoPark.X, G.HumpLocoPark.Y + 6, true);
+        Label(g, "обходной путь", F11, TxtDim, (x0 + G.HumpLocoPark.X) / 2, G.BypassY + 3, true);
+        // выход сортировочных путей в парк отправления, сам парк
+        for (int k = 1; k <= Lay.Tracks; k++)
+        {
+            var e = Lay.At(Lay.SEnd, k, 1);
+            int d = Enumerable.Range(1, Lay.DepTracks).OrderBy(x => Math.Abs(Lay.DepY(x) - e.Y)).First();
+            Poly(g, Dim, 2, e, new(e.X + 12, e.Y), new(G.DepX0, Lay.DepY(d)));
+        }
+        for (int d = 1; d <= Lay.DepTracks; d++)
+        {
+            float y = Lay.DepY(d);
+            Poly(g, Sim.Dep[d].State == DepState.Free ? Free : Color.FromArgb(150, Busy), 4, new(G.DepX0, y), new(G.DepX1, y));
+            Poly(g, Dim, 3, new(G.DepX1, y), new(G.DepX1 + 12, y));
+        }
+    }
+
+    void DrawSignalsGeo(Graphics g)
+    {
+        var p = Lay.SignalPoint;
+        HumpSignal(g, p.X, p.Y - 8, "Г", 6);
+        if (G.Repeater is PointF rp) HumpSignal(g, rp.X, rp.Y, "ПГ", 4);
+        for (int a = 1; a <= Lay.ArrTracks; a++)
+        {
+            var m = G.ShuntSig[a];
+            bool open = Sim.Pushing != null && Sim.Pushing.Arr == a && Sim.Arr[a].Train == Sim.Pushing;
+            Lamp(g, m.X, m.Y, 4, open ? Lunar : Blue, true);
+            Label(g, "М" + a, F11, TxtDim, m.X + 6, m.Y - 9);
+        }
+    }
+
+    void DrawLabelsGeo(Graphics g)
+    {
+        for (int k = 1; k <= Lay.Tracks; k++)
+        {
+            var p = G.TrackLabel[k];
+            int n = Sim.Cuts.Where(c => c.Active && c.Track == k).Sum(c => c.Wagons.Count);
+            bool hot = hover == "путь " + k;
+            var col = hot ? Color.White : n >= YardSim.Norm(k) ? Color.FromArgb(120, 220, 120) : Txt;
+            Label(g, $"{k}", F13, col, p.X, p.Y);
+            Label(g, L.T(YardSim.TrackNames[k]) + $" · {n}/{YardSim.Norm(k)}", F11, col, p.X + 16, p.Y + 2);
+        }
+        for (int a = 1; a <= Lay.ArrTracks; a++)
+        {
+            var at = Sim.Arr[a];
+            var p = G.ArrLabel[a];
+            string st = at.State switch
+            {
+                ArrState.Free => "свободен",
+                ArrState.Arriving => "приём поезда",
+                ArrState.Uncoupling => "отцепка локомотива",
+                ArrState.Inspection => "осмотр ПТО",
+                ArrState.WaitLoco => "ждёт горочный локомотив",
+                ArrState.LocoComing => "заезд горочного локомотива",
+                ArrState.Ready => "готов к роспуску",
+                ArrState.Pushing => "надвиг",
+                ArrState.WaitTransit => "транзит — увести в обход горки",
+                ArrState.TransitOut => "транзит уходит в обход горки",
+                _ => "",
+            };
+            Label(g, "П" + a, F13, Txt, p.X, p.Y);
+            string info = at.Train != null ? $"{at.Train.Name} · {at.Train.WagonCount} " + L.T("ваг.") + " · " + L.T(st) : L.T(st);
+            Label(g, info, F11, at.State == ArrState.Ready ? Color.FromArgb(120, 220, 120) : at.State is ArrState.WaitTransit or ArrState.TransitOut ? TransitCol : TxtDim, p.X + 26, p.Y + 2);
+        }
+        for (int d = 1; d <= Lay.DepTracks; d++)
+        {
+            var dt = Sim.Dep[d];
+            var p = G.DepLabel[d];
+            string st = dt.State switch
+            {
+                DepState.Filling => "вывод состава",
+                DepState.WaitLoco or DepState.LocoComing => "ждёт локомотив",
+                DepState.BrakeTest => "опробование тормозов",
+                DepState.Ready => "готов к отправлению",
+                DepState.Leaving => "отправление",
+                _ => "",
+            };
+            Label(g, "О" + d, F13, Txt, p.X, p.Y);
+            if (st != "") Label(g, (dt.TrainNo > 0 ? "№" + dt.TrainNo + " · " : "") + L.T(st), F11, TxtDim, p.X + 24, p.Y + 2);
+        }
+    }
+
+    /// <summary>Тормозные позиции на виде сбоку: позиции на одном месте горки (2ТП-А и 2ТП-Б) — одной полосой.</summary>
+    void ProfileRetarders(Graphics g)
+    {
+        foreach (var grp in Sim.Retarders.GroupBy(r => (Math.Round(r.S0 / 10), Math.Round(r.S1 / 10))))
+        {
+            var r = grp.First();
+            if (r.S1 < Lay.ProfileFrom || r.S0 > Lay.ProfileTo) continue;
+            float x0 = Lay.ProfX(r.S0), x1 = Lay.ProfX(r.S1);
+            int step = grp.Max(x => x.Step);
+            string name = grp.Count() == 1 ? r.Name : r.Name.Split('-')[0];
+            var c = step == 0 ? Color.FromArgb(90, 98, 110) : Color.FromArgb(255, 200 - step * 30, 40);
+            using var b = new SolidBrush(c);
+            g.FillPolygon(b, new PointF[] { new(x0, Lay.ProfY(r.S0) + 1), new(x1, Lay.ProfY(r.S1) + 1), new(x1, Lay.ProfY(r.S1) + 6), new(x0, Lay.ProfY(r.S0) + 6) });
+            Label(g, name, F11, c, (x0 + x1) / 2, Lay.ProfY((r.S0 + r.S1) / 2) + 8, true);
+        }
+    }
+
+    static float DistTo(PointF[] pts, PointF v)
+    {
+        float best = float.MaxValue;
+        for (int i = 0; i + 1 < pts.Length; i++)
+        {
+            PointF a = pts[i], b = pts[i + 1];
+            float dx = b.X - a.X, dy = b.Y - a.Y, l2 = dx * dx + dy * dy;
+            float t = l2 <= 0 ? 0 : Math.Clamp(((v.X - a.X) * dx + (v.Y - a.Y) * dy) / l2, 0, 1);
+            float x = a.X + dx * t - v.X, y = a.Y + dy * t - v.Y;
+            best = Math.Min(best, MathF.Sqrt(x * x + y * y));
+        }
+        return best;
+    }
+
+    string HitTestGeo(PointF v, out int track, out Cut cut)
+    {
+        track = 0; cut = null;
+        foreach (var sw in Sim.Switches.Skip(1))
+        {
+            var p = Lay.SwitchPoint(sw);
+            if (Math.Abs(v.X - p.X) < 11 && v.Y > p.Y - 24 && v.Y < p.Y + 4) return "стрелка " + sw.No;
+        }
+        foreach (var r in Sim.Retarders)
+            if (DistTo(Lay.Line(r.S0, r.S1, r.Lo), v) < 8) return r.Name;
+        var sg = Lay.SignalPoint;
+        if (Math.Abs(v.X - sg.X) < 14 && v.Y < sg.Y && v.Y > sg.Y - 70) return "горочный светофор";
+        if (G.Repeater is PointF rp && Math.Abs(v.X - rp.X) < 10 && v.Y > rp.Y - 56 && v.Y < rp.Y + 4) return "повторитель горочного светофора";
+        if (ShoeHit(v) is string sh) return sh;
+        if (FindWagon(v, out var wc) is Wagon hw) { hoverWagon = hw; if (wc != null) { cut = wc; return "отцеп " + wc.No; } return "вагон " + hw.Number; }
+        foreach (var c in Sim.Cuts.Where(c => c.Active))
+            for (double s = c.Tail; s <= c.Head; s += 3)
+            {
+                var p = Lay.At(s, c.Lo, 1);
+                if (Math.Abs(p.X - v.X) < 6 && Math.Abs(p.Y - v.Y) < 8) { cut = c; return "отцеп " + c.No; }
+            }
+        for (int k = 1; k <= Lay.Tracks; k++)
+        {
+            var lp = G.TrackLabel[k];
+            if (DistTo(Lay.Line(Lay.STrack, Lay.SEnd, k), v) < 9 || (v.X >= lp.X - 4 && v.X < lp.X + 150 && v.Y >= lp.Y - 2 && v.Y < lp.Y + 16)) { track = k; return "путь " + k; }
+        }
+        for (int a = 1; a <= Lay.ArrTracks; a++)
+            if (G.ArrBody[a] != null && DistTo(G.ArrBody[a], v) < 10) return "П" + a;
+        for (int d = 1; d <= Lay.DepTracks; d++)
+            if (DistTo(G.DepLine(d), v) < 10) return "О" + d;
+        if (G.PushTrack.Length > 1 && DistTo(G.PushTrack, v) < 8) return "путь надвига";
+        if (Lay.Profile.Contains(v)) return "горка";
+        if (G.Depot.Contains(v)) return "депо";
+        return null;
     }
 
     // =================================================================
@@ -412,12 +633,9 @@ public sealed class YardView : Control
         }
         Mark(Lay.SSignal, "светофор Г", Txt);
         Mark(0, "горб", Color.White);
-        Mark(72, "стр. 1", TxtDim);
-        Mark(137, "стр. 2, 3", TxtDim);
-        Mark(177, "стр. 4–7", TxtDim);
-        Mark(Lay.STrack, "пути 1–8", TxtDim, 14);
-        Mark(-35, "расцепка", TxtDim);
-        foreach (var r in Sim.Retarders.Take(2))
+        foreach (var (ms, mt, mdy) in Lay.Cur.ProfileMarks) Mark(ms, mt, TxtDim, mdy);   // [24.11.2026] у горки (было 72, 137, 177, пути 1–8)
+        Mark(Lay.Cur.SUncouple, "расцепка", TxtDim);
+        foreach (var r in Lay.Cur.Builtin ? Sim.Retarders.Take(2) : Enumerable.Empty<Retarder>())
         {
             float x0 = Lay.ProfX(r.S0), x1 = Lay.ProfX(r.S1);
             string name = r.Lo == 1 && r.Hi == 8 ? "1ТП" : "2ТП";
@@ -427,6 +645,7 @@ public sealed class YardView : Control
             g.FillPolygon(b, new PointF[] { new(x0, Lay.ProfY(r.S0) + 1), new(x1, Lay.ProfY(r.S1) + 1), new(x1, Lay.ProfY(r.S1) + 6), new(x0, Lay.ProfY(r.S0) + 6) });
             Label(g, name, F11, c, (x0 + x1) / 2, Lay.ProfY((r.S0 + r.S1) / 2) + 8, true);
         }
+        if (!Lay.Cur.Builtin) ProfileRetarders(g);
         var sp = new PointF(Lay.ProfX(Lay.SSignal), Lay.ProfY(Lay.SSignal));
         HumpSignal(g, sp.X - 10, sp.Y - 2, "", 4);
 
@@ -446,6 +665,119 @@ public sealed class YardView : Control
         if (Sim.Loco == HumpLocoState.AtHorb) SideLoco(g, Rolling.TEM18, Sim.LocoS);
         foreach (var c in Sim.Cuts) if (c.Active && c.Tail < Lay.ProfileTo + 5) SideCut(g, c, true);
         g.Clip = clip;
+        if (Sim.Strict) DrawShoeRack(g);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Тормозные башмаки на виде сбоку: по кнопке-башмаку на каждый путь.
+    /// Щелчок — уложить / снять (то же, что кнопки справа и правая кнопка по пути).</summary>
+    void DrawShoeRack(Graphics g)
+    {
+        var R = Lay.Profile;
+        int n = Lay.Tracks;
+        float cw = 34, x0 = R.Right - 12 - n * cw, y0 = R.Y + 24;
+        using (var bg = new SolidBrush(Color.FromArgb(200, 22, 26, 31))) g.FillRectangle(bg, x0 - 8, y0 - 20, n * cw + 14, 66);
+        using (var bp = new Pen(Color.FromArgb(90, 240, 140, 30))) g.DrawRectangle(bp, x0 - 8, y0 - 20, n * cw + 14, 66);
+        Label(g, "Тормозные башмаки — щелчок: уложить / снять", F11, Color.FromArgb(240, 170, 80), x0 - 4, y0 - 18);
+        for (int k = 1; k <= n; k++)
+        {
+            float x = x0 + (k - 1) * cw;
+            var r = new RectangleF(x, y0, cw - 6, 38);
+            shoeRects[k] = r;
+            bool on = Sim.Shoe[k], hot = hover == "башмак " + k;
+            bool busy = Sim.OnTrack(k).Any();
+            using (var b = new SolidBrush(hot ? Color.FromArgb(70, 80, 96) : Color.FromArgb(40, 46, 54))) g.FillRectangle(b, r);
+            using (var p = new Pen(on ? Color.FromArgb(240, 140, 30) : Color.FromArgb(80, 90, 104), on ? 2 : 1)) g.DrawRectangle(p, r.X, r.Y, r.Width, r.Height);
+            // рельс и клин башмака на нём
+            float ry = r.Bottom - 9;
+            Poly(g, Color.FromArgb(170, 175, 182), 2, new(r.X + 3, ry), new(r.Right - 3, ry));
+            var tri = new[] { new PointF(r.X + 6, ry - 1), new PointF(r.Right - 8, ry - 10), new PointF(r.Right - 8, ry - 1) };
+            using (var sb = new SolidBrush(on ? Color.FromArgb(240, 140, 30) : Color.FromArgb(70, 76, 86))) g.FillPolygon(sb, tri);
+            Label(g, k.ToString(), F12, on ? Color.White : busy ? TxtDim : Txt, r.X + r.Width / 2, r.Y + 1, true);
+        }
+    }
+
+    /// <summary>[27.11.2026] Башмак под мышью: кнопка на виде сбоку или место башмака на схеме (только «Учебный» / «Экзамен»).</summary>
+    string ShoeHit(PointF v)
+    {
+        if (!Sim.Strict) return null;
+        for (int k = 1; k <= Lay.Tracks; k++)
+        {
+            if (shoeRects[k].Contains(v)) return "башмак " + k;
+            var p = Lay.At(YardSim.ShoeS, k, 1);
+            if (Math.Abs(v.X - p.X) < 8 && Math.Abs(v.Y - p.Y + 2) < 7) return "башмак " + k;
+        }
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Какой вагон под мышью (парк приёма, надвиг, горка и пути, парк отправления, «сцены»).
+    /// cut — отцеп, если вагон в отцепе на горке / пути.</summary>
+    Wagon FindWagon(PointF v, out Cut cut)
+    {
+        cut = null;
+        bool Near(double front, double len, int track, int arr) => DistTo(Lay.Path(front - len + Gap, front - Gap, track, arr), v) < 7;
+        foreach (var c in Sim.Cuts.Where(c => c.Active))
+        {
+            double s = c.Head;
+            foreach (var w in c.Wagons) { if (Near(s, w.Length, c.Lo, 1)) { cut = c; return w; } s -= w.Length; }
+        }
+        for (int a = 1; a <= Lay.ArrTracks; a++)
+        {
+            var t = Sim.Arr[a].Train;
+            if (t == null || t == Sim.Pushing) continue;
+            foreach (var c in t.Cuts)
+            {
+                double s = c.Head;
+                foreach (var w in c.Wagons) { if (Near(s, w.Length, 1, a)) return w; s -= w.Length; }
+            }
+        }
+        if (Sim.Pushing is Train pt)
+            foreach (var c in pt.Cuts)
+            {
+                double s = c.Head;
+                foreach (var w in c.Wagons) { if (Near(s, w.Length, pt.Lo, pt.Arr)) return w; s -= w.Length; }
+            }
+        for (int d = 1; d <= Lay.DepTracks; d++)
+        {
+            var dt = Sim.Dep[d];
+            float y = Lay.DepY(d), x = Lay.Cur.DepX1 - 2;
+            if (dt.State is DepState.BrakeTest or DepState.Ready && dt.Loco != null) x -= (float)(dt.Loco.Length * Lay.SceneScale);
+            foreach (var w in dt.Wagons)
+            {
+                float l = (float)(w.Length * Lay.SceneScale);
+                if (x - l < Lay.Cur.DepX0 + 2) break;
+                if (v.X >= x - l && v.X <= x && Math.Abs(v.Y - y) < 7) return w;
+                x -= l;
+            }
+        }
+        foreach (var m in Sim.Movers)
+        {
+            double d = m.Pos;
+            foreach (var (len, loco, wagon) in m.Vehicles)
+            {
+                if (d <= 0) break;
+                if (wagon != null && DistTo(MoverPath(m, Math.Max(0, d - len + 0.6), d - 0.6), v) < 7) return wagon;
+                d -= len + 0.6;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Описание вагона (уже переведённое — по частям).</summary>
+    static string WagonTip(Wagon w)
+    {
+        string T(string ru) => L.T(ru);
+        var sb = new System.Text.StringBuilder();
+        sb.Append($"{T("Вагон")} №{w.Number} — {T(w.Kind.Name)}, {T(w.Loaded ? "гружёный" : "порожний")}");
+        if (w.Cargo != "") sb.Append($"\n{T("Груз")}: {T(w.Cargo)}");
+        sb.Append($"\n{T("Масса брутто")}: {w.Mass:0} {T("т")} ({T("тара")} {w.Kind.Tare:0} {T("т")}), {T("длина")} {w.Length:0.0} {T("м")}");
+        if (w.TrainNo > 0) sb.Append($"\n{T("Прибыл с поездом")} №{w.TrainNo}");
+        string dest = w.Dest >= 1 && w.Dest < YardSim.TrackNames.Length ? T(YardSim.TrackNames[w.Dest]) : "";
+        sb.Append(w.Transit ? $"\n{T("Транзит — без переработки на горке, в обход горки")}: {dest}"
+                            : $"\n{T("Назначение")}: {dest} ({T("сортировочный путь")} {w.Dest})");
+        string run = w.W0 <= 1.6 ? "хороший бегун" : w.W0 >= 2.5 ? "плохой бегун" : "средний бегун";
+        sb.Append($"\n{T("Ход")}: {T(run)} (w0 {w.W0:0.0} ‰)");
+        if (w.Mark != "") sb.Append($"\n{T("Отметка")} «{w.Mark}»: {T(w.Mark == "Л" ? "вагон с людьми — с горки не распускать" : "сжиженный газ — с горки не распускать")}");
+        return sb.ToString();
     }
 
     void SideCut(Graphics g, Cut c, bool free)
@@ -616,12 +948,44 @@ public sealed class YardView : Control
     }
 
     // =================================================================
+    //  [ДОБАВЛЕНО 26.11.2026] «УЧЕБНЫЙ» / «ЭКЗАМЕН»: тормозные башмаки на путях, поезд у входного светофора
+    // =================================================================
+    void DrawStrict(Graphics g)
+    {
+        if (!Sim.Strict) return;
+        using var shoe = new SolidBrush(Color.FromArgb(240, 140, 30));
+        using var edge = new Pen(Color.Black, 1);
+        for (int k = 1; k <= Lay.Tracks; k++)
+        {
+            if (!Sim.Shoe[k]) continue;
+            var p = Lay.At(YardSim.ShoeS, k, 1);
+            // клин на рельсе: остриём к горке
+            var tri = new[] { new PointF(p.X - 7, p.Y + 1), new PointF(p.X + 3, p.Y - 6), new PointF(p.X + 3, p.Y + 1) };
+            g.FillPolygon(shoe, tri);
+            g.DrawPolygon(edge, tri);
+        }
+        // [27.11.2026] место башмака на схеме: щелчок — уложить / снять
+        using (var slot = new Pen(Color.FromArgb(90, 240, 140, 30), 1) { DashStyle = DashStyle.Dot })
+            for (int k = 1; k <= Lay.Tracks; k++)
+                if (!Sim.Shoe[k] && hover == "башмак " + k) { var p = Lay.At(YardSim.ShoeS, k, 1); g.DrawRectangle(slot, p.X - 8, p.Y - 8, 12, 10); }
+        var ap = Sim.Approaching;
+        if (ap != null && Hints)
+        {
+            var a = Lay.At(Lay.SArrTail, 1, 1);
+            bool blink = Environment.TickCount / 500 % 2 == 0;
+            Label(g, L.T($"Поезд {ap.Name} ({ap.WagonCount} ваг.) у входного — примите на путь П…"), F12, blink ? Color.Gold : Color.FromArgb(200, 160, 40), Math.Max(4, a.X - 20), Math.Max(4, a.Y - 70));
+        }
+    }
+
+    // =================================================================
     //  МЫШЬ
     // =================================================================
     string HitTest(PointF v, out int track, out Cut cut)
     {
         track = 0; cut = null;
+        hoverWagon = null;
         if (Sim == null) return null;
+        if (!Lay.Cur.Builtin) return HitTestGeo(v, out track, out cut);
         foreach (var sw in Sim.Switches.Skip(1))
         {
             var p = Lay.SwitchPoint(sw);
@@ -632,6 +996,8 @@ public sealed class YardView : Control
         var sg = Lay.SignalPoint;
         if (Math.Abs(v.X - sg.X) < 14 && v.Y < sg.Y && v.Y > sg.Y - 70) return "горочный светофор";
         if (Math.Abs(v.X - 470) < 10 && v.Y > 60 && v.Y < 116) return "повторитель горочного светофора";
+        if (ShoeHit(v) is string sh) return sh;
+        if (FindWagon(v, out var wc) is Wagon hw) { hoverWagon = hw; if (wc != null) { cut = wc; return "отцеп " + wc.No; } return "вагон " + hw.Number; }
         foreach (var c in Sim.Cuts.Where(c => c.Active))
             for (double s = c.Tail; s <= c.Head; s += 3)
             {
@@ -660,13 +1026,16 @@ public sealed class YardView : Control
         if (h != hover)
         {
             hover = h;
-            Cursor = h != null && (h.StartsWith("стрелка") || h.StartsWith("путь ") || h.StartsWith("отцеп")) ? Cursors.Hand : Cursors.Default;
+            Cursor = h != null && (h.StartsWith("стрелка") || h.StartsWith("путь ") || h.StartsWith("отцеп") || h.StartsWith("башмак")) ? Cursors.Hand : Cursors.Default;
             if (h != null) Pointed?.Invoke(h);
         }
         base.OnMouseMove(e);
     }
 
     protected override void OnMouseLeave(EventArgs e) { hover = null; base.OnMouseLeave(e); }
+
+    /// <summary>[27.11.2026] Служебное (снимки): мышь в точке схемы v.</summary>
+    public void HoverAt(PointF v) { mouse = v; hover = HitTest(v, out _, out _); }
 
     protected override void OnMouseDown(MouseEventArgs e)
     {
@@ -678,7 +1047,8 @@ public sealed class YardView : Control
             if (track > 0) TrackMenu?.Invoke(track, e.Location);
             return;
         }
-        if (h.StartsWith("стрелка ")) Sim.ThrowSwitch(int.Parse(h[8..]));
+        if (h.StartsWith("башмак ")) { int k = int.Parse(h[7..]); Sim.SetShoe(k, !Sim.Shoe[k]); }   // [27.11.2026]
+        else if (h.StartsWith("стрелка ")) Sim.ThrowSwitch(int.Parse(h[8..]));
         else if (track > 0) Sim.RouteButton(track);
         else if (cut != null) Sim.SelectedCut = Sim.SelectedCut == cut ? null : cut;
         Clicked?.Invoke();
@@ -690,7 +1060,8 @@ public sealed class YardView : Control
         if (hover == null) return;
         string tip = Tip(hover);
         if (string.IsNullOrEmpty(tip)) return;
-        var s = L.T(tip);
+        // [27.11.2026] описание вагона собрано уже переведённым (по частям) — помечено \u0001
+        var s = tip[0] == '\u0001' ? tip[1..] : L.T(tip);
         var sz = g.MeasureString(s, F12, 360);
         float x = Math.Min(mouse.X + 14, Lay.W - sz.Width - 8), y = Math.Min(mouse.Y + 14, Lay.Hv - sz.Height - 8);
         using var b = new SolidBrush(Color.FromArgb(235, 15, 18, 22));
@@ -706,16 +1077,21 @@ public sealed class YardView : Control
         if (id.StartsWith("стрелка "))
         {
             var sw = Sim.Switches[int.Parse(id[8..])];
-            return $"Стрелка {sw.No}: " + (sw.Throwing ? "переводится" : sw.Plus ? $"плюс — на пути {sw.Lo}–{sw.Mid}" : $"минус — на пути {sw.Mid + 1}–{sw.Hi}") + ". Щелчок — перевести";
+            return $"Стрелка {sw.No}: " + (sw.Throwing ? "переводится" : sw.Plus ? $"плюс — на пути {sw.Range(true)}" : $"минус — на пути {sw.Range(false)}") + ". Щелчок — перевести";
         }
         if (id.StartsWith("путь ") && int.TryParse(id[5..], out int k))
-            return $"Путь {k} — {YardSim.TrackNames[k]}: {Sim.OnTrack(k).Sum(c => c.Wagons.Count)} ваг. (норма {YardSim.Norm(k)}). Щелчок — маршрут отцепу на этот путь, правая кнопка — маневры";
+            return $"Путь {k} — {YardSim.TrackNames[k]}: {Sim.OnTrack(k).Sum(c => c.Wagons.Count)} ваг. (норма {YardSim.Norm(k)}). Щелчок — маршрут отцепу на этот путь, правая кнопка — маневры" +
+                   (Sim.Strict ? (Sim.Shoe[k] ? ". Тормозной башмак уложен" : ". Башмака нет") : "");
         if (id.StartsWith("отцеп "))
         {
             var c = Sim.Cuts.FirstOrDefault(x => "отцеп " + x.No == id && x.Active);
             if (c == null) return null;
-            return $"Отцеп {c.No}: {c.Wagons.Count} ваг. ({c.KindsText}), {c.Mass:0} т, {c.V * 3.6:0.0} км/ч, по листку — путь {c.Dest}";
+            string head = $"{L.T("Отцеп")} {c.No}: {c.Wagons.Count} {L.T("ваг.")} ({c.KindsText}), {c.Mass:0} {L.T("т")}, {c.V * 3.6:0.0} {L.T("км/ч")}, {L.T("по листку — путь")} {c.Dest}";
+            return "\u0001" + head + (hoverWagon != null && c.Wagons.Contains(hoverWagon) ? "\n\n" + WagonTip(hoverWagon) : "");
         }
+        if (id.StartsWith("вагон ") && hoverWagon != null) return "\u0001" + WagonTip(hoverWagon);
+        if (id.StartsWith("башмак ") && int.TryParse(id[7..], out int sk))
+            return Sim.Shoe[sk] ? $"Путь {sk}: тормозной башмак уложен. Щелчок — снять" : $"Путь {sk}: башмака нет. Щелчок — уложить тормозной башмак";
         var r = Sim.Retarders.FirstOrDefault(x => x.Name == id);
         if (r != null) return $"Тормозная позиция {r.Name}: ступень {(r.Step == 0 ? "О (оттормозить)" : r.Step.ToString())}" + (r.Cut != null ? $", рек. скорость {r.Target * 3.6:0.0} км/ч" : "");
         if (id == "горочный светофор") return "Горочный светофор Г: " + YardSim.AspectName(Sim.Hump);
