@@ -23,6 +23,8 @@ public sealed class YardTask
     /// <summary>Не больше стольких нарушений (−1 — не важно).</summary>
     public int MaxViolations = -1;
     public int Seed = 1;
+    /// <summary>[27.11.2026] Транзитные вагоны (в обход горки) в поездах есть — в уроках 1–5 их нет: там учат роспуск.</summary>
+    public bool Transit;
 
     public static readonly YardTask[] All =
     {
@@ -58,14 +60,15 @@ public sealed class YardTask
         },
         new()
         {
-            Id = "full", Title = "6. Полный цикл (учебный)", Mode = YardMode.Training, Minutes = 50, Trains = 2, Departs = 1, Seed = 66,
+            Id = "full", Title = "6. Полный цикл (учебный)", Mode = YardMode.Training, Minutes = 50, Trains = 2, Departs = 1, Seed = 66, Transit = true,
             Text = "Всё сами: примите поезд на путь парка приёма, подайте горочный локомотив, надвиг, маршруты отцепам, торможение " +
                    "замедлителями, тормозные башмаки на свободные пути, вывод состава, заказ поездного локомотива и отправление. " +
+                   "Транзитные вагоны (сквозной поезд или группа в хвосте) уведите в обход горки — «Транзит в обход горки…». " +
                    "Распустите два поезда и отправьте один. Подсказки — в жёлтом блоке.",
         },
         new()
         {
-            Id = "exam", Title = "7. Экзамен: смена ДСПГ", Mode = YardMode.Exam, Minutes = 70, Trains = 3, Departs = 2, Seed = 77,
+            Id = "exam", Title = "7. Экзамен: смена ДСПГ", Mode = YardMode.Exam, Minutes = 70, Trains = 3, Departs = 2, Seed = 77, Transit = true,
             Text = "Экзамен: всё делаете сами, подсказок нет. За 70 минут распустите три поезда и отправьте два. " +
                    "Оценка — по нарушениям; не выполнили цели — «2».",
         },

@@ -65,6 +65,22 @@ public class YardGeo
     /// <summary>Путь для вагона, запрещённого к роспуску (служебный — на «сборный», если есть).</summary>
     public virtual int ForbiddenDest(WagonKind k, Random rnd) => rnd.Next(1, Tracks + 1);
     public virtual double LoadedShare(int dest) => 0.62;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Короткие имена назначений для кнопок путей («Ст. М», «М–Н»…); пусто — первое слово названия.</summary>
+    public string[] TrackShort = { "" };
+    public string Short(int k) => k >= 1 && k < TrackShort.Length && TrackShort[k] != "" ? TrackShort[k]
+                                  : k >= 1 && k < TrackNames.Length && TrackNames[k] != "" ? TrackNames[k].Split(' ')[0] : k.ToString();
+    /// <summary>[27.11.2026] Транзитные вагоны (без переработки на горке): на какое назначение (номер пути — только для названия).</summary>
+    public virtual int TransitDest(Random rnd) => 1;
+    /// <summary>[27.11.2026] Путь местных вагонов (сборный) — по названию; 0 — нет такого.</summary>
+    public int LocalTrack
+    {
+        get
+        {
+            for (int k = 1; k < TrackNames.Length; k++)
+                if (TrackNames[k].Contains("Мест", StringComparison.OrdinalIgnoreCase) || TrackNames[k].Contains("Сбор", StringComparison.OrdinalIgnoreCase)) return k;
+            return 0;
+        }
+    }
 
     // =================================================================
     //  ПРОФИЛЬ
@@ -250,6 +266,36 @@ public class YardGeo
     {
         var dl = DepLine(d);
         return new PointF[] { dl[0], dl[1], new(W + 40, dl[1].Y) };
+    }
+
+    // ---- [ДОБАВЛЕНО 27.11.2026] путь в обход горки: транзитные вагоны из парка приёма прямо в парк отправления ----
+    /// <summary>Высота пути в обход горки на схеме (под всем остальным).</summary>
+    public virtual float TransitY => SchemeH - 18;
+    /// <summary>Где путь в обход горки входит в парк отправления (лестница слева от парка).</summary>
+    public virtual float TransitX => DepX0 - 12;
+    /// <summary>Маневровый локомотив из депо по обходному пути к хвосту состава на пути a.</summary>
+    public virtual PointF[] TransitLocoToTail(int a, float tailX)
+    {
+        var t = ArrTail(a);
+        return new PointF[] { DepotGate, new(DepotGate.X + 20, BypassY), new(t.X - 30, BypassY), new(t.X - 14, t.Y), new(t.X, t.Y), new(tailX, t.Y) };
+    }
+    /// <summary>Транзитная группа (голова s0, хвост s1 на пути a) — по пути в обход горки на путь d парка отправления.</summary>
+    public virtual PointF[] TransitPath(int a, double s0, double s1, int d)
+    {
+        var t = ArrTail(a);
+        var dl = DepLine(d);
+        return new PointF[] { At(s0, 1, a), At(s1, 1, a), t, new(t.X - 14, t.Y), new(t.X - 30, BypassY), new(t.X - 40, TransitY), new(TransitX, TransitY), new(TransitX, dl[0].Y + 10), dl[0], dl[1] };
+    }
+    /// <summary>Что нарисовать для пути в обход горки (ломаные).</summary>
+    public virtual List<PointF[]> TransitTracks()
+    {
+        float x0 = Enumerable.Range(1, ArrTracks).Min(a => ArrTail(a).X) - 30;
+        var list = new List<PointF[]>
+        {
+            new PointF[] { new(x0, BypassY), new(x0 - 10, TransitY), new(TransitX, TransitY), new(TransitX, Enumerable.Range(1, DepTracks).Min(d => DepLine(d)[0].Y) + 10) },
+        };
+        for (int d = 1; d <= DepTracks; d++) list.Add(new PointF[] { new(TransitX, DepLine(d)[0].Y + 10), DepLine(d)[0] });
+        return list;
     }
 
     // =================================================================

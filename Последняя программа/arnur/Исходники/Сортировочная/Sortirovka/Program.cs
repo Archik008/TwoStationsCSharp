@@ -18,6 +18,7 @@ static class Program
         ApplicationConfiguration.Initialize();
         try { Directory.CreateDirectory(SettingsDir); } catch { }
         L.Init(Path.Combine(SettingsDir, "lang.txt"));
+        YardForm.HintsFile = Path.Combine(SettingsDir, "подсказки.txt");   // [27.11.2026] «Подсказки вкл / выкл» запоминаются
         LangUi.Install();
         // [ДОБАВЛЕНО 24.11.2026] ИИ-помощник горки — через крючки окна (окно общее со «Станцией по схеме»)
         YardForm.AiSim = s => Ai.AiStation.Sim = s;
@@ -51,6 +52,8 @@ static class Program
             tf.ShotTasks();
             return;
         }
+        int hi = Array.IndexOf(args, "--hover");   // [27.11.2026] служебное: --hover x y — «мышь» в точке схемы на снимке
+        if (hi > 0 && args.Length > hi + 2) YardForm.ShotHover = new PointF(float.Parse(args[hi + 1]), float.Parse(args[hi + 2]));
         int ti = Array.IndexOf(args, "--task");
         if (ti > 0 && args.Length > ti + 1) YardForm.StartupTask = Yard.YardTask.All.FirstOrDefault(t => t.Id == args[ti + 1]);
         int mi = Array.IndexOf(args, "--mode");

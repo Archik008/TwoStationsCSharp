@@ -171,7 +171,10 @@ public sealed class BuiltinGeo : YardGeo
         RetDefs.Add(new RetDef { Name = "2ТП-А", S0 = 95, S1 = 120, Lo = 1, Hi = 4 });
         RetDefs.Add(new RetDef { Name = "2ТП-Б", S0 = 95, S1 = 120, Lo = 5, Hi = 8 });
 
-        TrackNames = new[] { "", "Северная", "Восточная", "Южная", "Западная", "Заводская", "Портовая", "Сборный (местные)", "Ремонт (ВЧД)" };
+        // [ИЗМЕНЕНО 27.11.2026] назначения — как в «Заданиях по вариантам» (расписание поездов и разложение вагонов по назначениям):
+        // станция М и далее, участок М–Н, станция О и далее, участок Н–О, местные; порожние — отдельно; ремонт (было: Северная, Восточная…)
+        TrackNames = new[] { "", "Ст. М и далее", "Участок М–Н", "Ст. О и далее", "Участок Н–О", "Ст. М — порожние", "Ст. О — порожние", "Местные (сборный)", "Ремонт (ВЧД)" };
+        TrackShort = new[] { "", "Ст. М", "М–Н", "Ст. О", "Н–О", "М порож.", "О порож.", "Местные", "Ремонт" };
         Norms = Enumerable.Range(0, Tracks + 1).Select(k => k >= 7 ? YardSim.NormSmall : YardSim.NormMain).ToArray();
 
         Tree = Enumerable.Range(0, Tracks + 1).Select(k => k == 0 ? null : BuildTree(k)).ToArray();
@@ -196,8 +199,10 @@ public sealed class BuiltinGeo : YardGeo
             _ => Rolling.Normal[rnd.Next(Rolling.Normal.Length)],
         };
     }
-    public override int ForbiddenDest(WagonKind k, Random rnd) => k == Rolling.Service ? 7 : rnd.Next(1, 7);
-    public override double LoadedShare(int dest) => dest == 8 ? 0.15 : 0.62;
+    public override int ForbiddenDest(WagonKind k, Random rnd) => k == Rolling.Service ? 7 : rnd.Next(1, 5);
+    // [ИЗМЕНЕНО 27.11.2026] пути 5–6 — порожние, 1–4 — в основном гружёные (было 0,62 для всех)
+    public override double LoadedShare(int dest) => dest switch { 8 => 0.15, 5 or 6 => 0, 7 => 0.62, _ => 0.85 };
+    public override int TransitDest(Random rnd) => rnd.NextDouble() < 0.5 ? 1 : 3;
 
     public override float TrackY(int k) => 50 + (k - 1) * 40;
     public override float ArrY(int a) => 130 + (a - 1) * 40;
@@ -226,7 +231,24 @@ public sealed class BuiltinGeo : YardGeo
     }
 
     public override PointF[] ArrivalPath(int a) => new PointF[] { new(0, HorbY), new(60, HorbY), new(120, ArrY(a)), new(150, ArrY(a)), new(520, ArrY(a)) };
-    public override PointF[] LocoToDepot(int a) => new PointF[] { new(520, ArrY(a)), new(548, ArrY(a)), new(580, 296), new(490, 296), DepotGate };
+    // [ИЗМЕНЕНО 27.11.2026] поездной локомотив в депо — по рельсам: горловина → путь надвига → съезд к стоянке ТЭМ18 →
+    // обходной путь → депо (раньше шёл от горловины прямо к обходному пути, где путей нет, — «летел по воздуху»)
+    public override PointF[] LocoToDepot(int a) => new PointF[] { new(520, ArrY(a)), new(548, ArrY(a)), new(585, HorbY), new(600, HorbY), new(612, 236), new(580, 296), new(490, 296), DepotGate };
+    // [ДОБАВЛЕНО 27.11.2026] путь в обход горки: от левой горловины парка приёма вниз, под всей станцией — в парк отправления
+    public override float TransitY => 430;
+    public override float TransitX => 1418;
+    public override PointF[] TransitLocoToTail(int a, float tailX) => new PointF[] { DepotGate, new(490, 296), new(108, 296), new(118, ArrY(a)), new(132, ArrY(a)), new(tailX, ArrY(a)) };
+    public override PointF[] TransitPath(int a, double s0, double s1, int d) => new PointF[]
+    {
+        At(s0, 1, a), At(s1, 1, a), new(132, ArrY(a)), new(118, ArrY(a)), new(108, 296), new(100, 312), new(100, TransitY),
+        new(TransitX, TransitY), new(TransitX, DepY(d) + 10), new(1430, DepY(d)), new(1588, DepY(d)),
+    };
+    public override List<PointF[]> TransitTracks()
+    {
+        var list = new List<PointF[]> { new PointF[] { new(108, 296), new(100, 312), new(100, TransitY), new(TransitX, TransitY), new(TransitX, DepY(1) + 10) } };
+        for (int d = 1; d <= DepTracks; d++) list.Add(new PointF[] { new(TransitX, DepY(d) + 10), new(1430, DepY(d)) });
+        return list;
+    }
     public override PointF[] HumpLocoToTail(int a, float tailX) => new PointF[] { HumpLocoPark, new(612, 236), new(580, 296), new(108, 296), new(118, ArrY(a)), new(132, ArrY(a)), new(tailX, ArrY(a)) };
     public override PointF[] HumpLocoHome(PointF from) => new PointF[] { from, new(600, HorbY), new(612, 236), HumpLocoPark };
     public override PointF[] ToDeparture(int k, int d) => new PointF[] { new(1002, TrackY(k)), new(1400, TrackY(k)), new(1412, TrackY(k)), new(1430, DepY(d)), new(1588, DepY(d)) };

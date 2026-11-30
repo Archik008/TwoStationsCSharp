@@ -6,7 +6,7 @@ static class Long
     /// «Демонстрация» — только автопилот модели.</summary>
     public static void Student(YardMode mode, int seed, double minutes, bool verbose = false, YardTask task = null)
     {
-        var s = new YardSim(seed, x => { x.ApplyMode(mode); x.ForceForbidden = task?.Forbidden ?? false; });
+        var s = new YardSim(seed, x => { x.ApplyMode(mode); x.ForceForbidden = task?.Forbidden ?? false; x.NoTransit = task != null && !task.Transit; });
         if (task?.Ars != null && !s.Strict) s.Ars = task.Ars.Value;
         if (task?.Gac == false && !s.Strict) { s.SetGac(false); }
         double doneAt = -1;
@@ -30,6 +30,9 @@ static class Long
                 if (f != null) s.AcceptTrain(f.No);
             }
             if (!s.AutoOps && s.Loco == HumpLocoState.AtHorb) s.ReturnHumpLoco();
+            // [27.11.2026] транзит — в обход горки
+            var wt = s.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitTransit);
+            if (!s.AutoOps && wt != null && !s.TransitBusy) s.SendTransit(wt.No);
             var w = s.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitLoco);
             if (!s.AutoOps && w != null && s.Loco == HumpLocoState.Standby) s.SendHumpLoco(w.No);
             for (int d = 1; d <= Lay.DepTracks && s.Strict; d++)
@@ -107,6 +110,8 @@ static class Long
                 if (!auto)
                 {
                     if (s.Loco == HumpLocoState.AtHorb) s.ReturnHumpLoco();
+                    var wt = s.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitTransit);
+                    if (wt != null && !s.TransitBusy) s.SendTransit(wt.No);
                     var w = s.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitLoco);
                     if (w != null && s.Loco == HumpLocoState.Standby) s.SendHumpLoco(w.No);
                     for (int k = 1; k <= Lay.Tracks; k++) if (s.OnTrack(k).Sum(c => c.Wagons.Count) >= YardSim.Norm(k) && !s.ShuntBusy) s.FormTrain(k);

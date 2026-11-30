@@ -44,6 +44,14 @@ public sealed class YardForm : Form
     /// <summary>Служебное: снимок окна «Задания» в файл.</summary>
     public static string TasksShot;
     public static int TasksShotIndex;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Где запомнить «Подсказки вкл / выкл» (null — не запоминать).</summary>
+    public static string HintsFile;
+    /// <summary>[27.11.2026] Служебное: точка схемы под «мышью» на снимке.</summary>
+    public static PointF? ShotHover;
+    /// <summary>Подсказки: «Что делать сейчас», рамки на кнопках, всплывающие подсказки кнопок, надписи на схеме.</summary>
+    static bool hintsOn = true;
+    static bool LoadHints() { try { return HintsFile == null || !File.Exists(HintsFile) || File.ReadAllText(HintsFile).Trim() != "off"; } catch { return true; } }
+    Button btnHints;
     public void ShotTasks() { CreateControl(); OpenTasks(); }
 
     /// <summary>Кнопки и подписи внутри групп — обычным шрифтом (у GroupBox — жирный заголовок).</summary>
@@ -110,7 +118,7 @@ public sealed class YardForm : Form
     readonly Label lblNext = new() { AutoSize = false, Height = 38, Dock = DockStyle.Top, ForeColor = Color.Gainsboro, Font = BtnFont };
     readonly Label lblListok = new() { AutoSize = false, Height = 20, Dock = DockStyle.Top, ForeColor = Color.White, Font = BtnFont };
     readonly ListView listok = new() { View = View.Details, FullRowSelect = true, Dock = DockStyle.Top, Height = 214, Tag = "nolang", HideSelection = false, BackColor = Color.FromArgb(24, 28, 33), ForeColor = Color.Gainsboro, BorderStyle = BorderStyle.FixedSingle };
-    readonly Button btnEscort = new(), btnBack = new(), btnLocoTo = new(), btnLocoBack = new(), btnForm = new(), btnCompact = new(), btnStuck = new();
+    readonly Button btnEscort = new(), btnBack = new(), btnLocoTo = new(), btnLocoBack = new(), btnForm = new(), btnCompact = new(), btnStuck = new(), btnTransit = new();
     readonly Button btnExtra = new();
     GroupBox gExtra, gMan;
     readonly Label lblScore = new() { AutoSize = false, Height = 58, Dock = DockStyle.Top, ForeColor = Color.White, Font = BtnFont };
@@ -135,6 +143,7 @@ public sealed class YardForm : Form
 
         mode = StartupMode;
         task = StartupTask;
+        hintsOn = LoadHints();
         BuildTop();
         BuildRight();
         var left = new Panel { Dock = DockStyle.Fill };
@@ -189,6 +198,9 @@ public sealed class YardForm : Form
         }));
         foreach (var (text, click) in TopButtons) { var f = this; top.Controls.Add(Btn(text, () => click(f))); }   // [ДОБАВЛЕНО 24.11.2026] «Станция по схеме»: «Схема…»
         top.Controls.Add(Btn("Инструкция", OpenGuide));
+        // [ДОБАВЛЕНО 27.11.2026] подсказки — включить / выключить все
+        btnHints = Btn("", ToggleHints);
+        tips.SetToolTip(btnHints, "Включить или выключить все подсказки: «Что делать сейчас», рамки на кнопках, всплывающие подсказки, надписи на схеме");
         // [ДОБАВЛЕНО 26.11.2026] окно «Разработчики» — кто сделал программу (общее для всех программ)
         var btnDevs = Btn("Разработчики", () => StationApp.Common.DevelopersForm.Open(this, Text, L.Current));
         tips.SetToolTip(btnDevs, "Кто сделал программу");
@@ -212,6 +224,7 @@ public sealed class YardForm : Form
             strip.Controls.Add(b);
         }
         strip.Controls.Add(new Label { Text = "", Width = 14, Margin = Padding.Empty });
+        strip.Controls.Add(btnHints);   // [27.11.2026] во второй строке: в верхней места нет
         btnTasks = Btn("Задания…", OpenTasks, 0, Color.FromArgb(125, 85, 20));
         tips.SetToolTip(btnTasks, "Выбрать задание (урок): что сделать, за сколько минут, итог — оценка и файл для преподавателя");
         strip.Controls.Add(btnTasks);
@@ -235,7 +248,7 @@ public sealed class YardForm : Form
 
     void BuildRight()
     {
-        var right = new Panel { Dock = DockStyle.Right, Width = 480, AutoScroll = true, BackColor = Panel, Padding = new Padding(4) };
+        var right = new SteadyPanel { Dock = DockStyle.Right, Width = 480, AutoScroll = true, BackColor = Panel, Padding = new Padding(4) };
         var items = new List<Control>();
 
         // ---- что делать сейчас ----
@@ -437,9 +450,15 @@ public sealed class YardForm : Form
         }
         btnLocoTo.Click += (_, _) => Menu(btnLocoTo, Enumerable.Range(1, Lay.ArrTracks).Where(a => sim.Arr[a].State == ArrState.WaitLoco).Select(a => ("П" + a, (Action)(() => sim.SendHumpLoco(a)))));
         btnLocoBack.Click += (_, _) => { sim.ReturnHumpLoco(); RefreshPanel(); };
+        // [ДОБАВЛЕНО 27.11.2026] транзит в обход горки
+        btnTransit.Text = "Транзит в обход горки…";
+        Style(btnTransit);
+        tips.SetToolTip(btnTransit, "Сквозной поезд или транзитные вагоны в хвосте состава — маневровым локомотивом по пути в обход горки прямо в парк отправления");
+        btnTransit.Click += (_, _) => Menu(btnTransit, Enumerable.Range(1, Lay.ArrTracks).Where(a => sim.Arr[a].State == ArrState.WaitTransit).Select(a => ($"П{a} — {TransitText(sim.Arr[a].Train)}", (Action)(() => sim.SendTransit(a)))));
         btnForm.Click += (_, _) => Menu(btnForm, Enumerable.Range(1, Lay.Tracks).Where(k => sim.OnTrack(k).Any()).Select(k => ($"Путь {k} — {sim.OnTrack(k).Sum(c => c.Wagons.Count)} ваг.", (Action)(() => sim.FormTrain(k)))));
         m1.Controls.Add(btnLocoTo); m1.Controls.Add(btnLocoBack);
         m2.Controls.Add(btnForm);
+        m2.Controls.Add(btnTransit);
         gMan.Controls.Add(m2);
         gMan.Controls.Add(m1);
         gMan.Visible = false;
@@ -501,7 +520,7 @@ public sealed class YardForm : Form
 
     void RouteTexts()
     {
-        for (int k = 1; k <= Lay.Tracks; k++) routeBtns[k].Text = $"{k} · " + L.T(YardSim.TrackNames[k].Split(' ')[0]);
+        for (int k = 1; k <= Lay.Tracks; k++) routeBtns[k].Text = $"{k} · " + L.T(Lay.Cur.Short(k));   // [27.11.2026] короткое имя назначения
     }
 
     void Style(Button b)
@@ -546,7 +565,7 @@ public sealed class YardForm : Form
         // [ИЗМЕНЕНО 26.11.2026] вариант и ограничения задания; у задания — свой набор поездов (seed)
         if (task != null) mode = task.Mode;
         var m = mode;
-        sim = new YardSim(task?.Seed ?? seed, s => { s.ApplyMode(m); s.ForceForbidden = task?.Forbidden ?? false; });
+        sim = new YardSim(task?.Seed ?? seed, s => { s.ApplyMode(m); s.ForceForbidden = task?.Forbidden ?? false; s.NoTransit = task != null && !task.Transit; });
         bool? ars = sim.Strict ? false : m == YardMode.Demo ? true : task?.Ars;
         bool? gac = sim.Strict ? false : m == YardMode.Demo ? true : task?.Gac;
         arsLocked = ars != null;
@@ -656,7 +675,13 @@ public sealed class YardForm : Form
 
         // что делать сейчас
         // [ДОБАВЛЕНО 26.11.2026] варианты, задание, «Экзамен» (без подсказок), «Демонстрация» (пульт у автопилота)
-        bool hints = mode != YardMode.Exam;
+        bool hints = mode != YardMode.Exam && hintsOn;   // [27.11.2026] кнопка «Подсказки»
+        LangUi.SetText(btnHints, hintsOn ? "Подсказки: вкл" : "Подсказки: выкл");
+        btnHints.BackColor = hintsOn ? Color.FromArgb(55, 64, 76) : Color.FromArgb(110, 60, 30);
+        tips.Active = hintsOn;
+        view.Hints = hints;
+        if (nowPanel.Visible != hintsOn) nowPanel.Visible = hintsOn;
+        if (retLegend != null && retLegend.Visible != hints) retLegend.Visible = hints;
         foreach (var (m, b) in modeBtns)
         {
             b.BackColor = m == mode ? Color.FromArgb(0, 105, 190) : Color.FromArgb(55, 64, 76);
@@ -670,7 +695,7 @@ public sealed class YardForm : Form
         RefreshOps();
 
         var (now, btn, act, step, urgent) = hints ? Advice()
-            : ("Экзамен: подсказок нет. Работайте сами — программа следит за каждым шагом и ставит оценку", (string)null, (Action)null, -1, false);
+            : (mode == YardMode.Exam ? "Экзамен: подсказок нет. Работайте сами — программа следит за каждым шагом и ставит оценку" : "Подсказки выключены", (string)null, (Action)null, -1, false);
         if (demo) (now, btn, act, step, urgent) = ("Демонстрация: горку ведёт автопилот — в журнале написано, что он делает и почему. Ускорить время — «×2», «×4»", null, null, -1, false);
         LangUi.SetText(lblNow, now);
         // заранее: следующий за первым отцеп — «Л» / «Е»
@@ -775,6 +800,7 @@ public sealed class YardForm : Form
         btnLocoTo.Enabled = man && sim.Loco == HumpLocoState.Standby;
         btnLocoBack.Enabled = man && sim.Loco == HumpLocoState.AtHorb;
         btnForm.Enabled = man;
+        btnTransit.Enabled = man && !sim.TransitBusy && sim.Arr.Skip(1).Any(a => a.State == ArrState.WaitTransit);
         btnEscort.Enabled = sim.Pushing != null && !sim.Pushing.Escort;
         btnBack.Enabled = sim.Pushing != null && !sim.Pushing.Escort;
         btnStuck.Enabled = sim.Cuts.Any(c => c.State == CutState.Stopped && c.Head < Lay.STrack);
@@ -803,6 +829,7 @@ public sealed class YardForm : Form
                 var f = sim.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.Free && a.Train == null && !(sim.Pushing?.Arr == a.No && a.Train == sim.Pushing));
                 if (f != null) return ($"Поезд {sim.Approaching.Name} ({sim.Approaching.WagonCount} ваг.) подходит к станции. Примите его на свободный путь парка приёма", $"Принять на П{f.No}", () => sim.AcceptTrain(f.No), 0, true);
             }
+            if (TransitAdvice() is var ta && ta.text != null) return ta;
             var dr = sim.Dep.Skip(1).FirstOrDefault(d => d.State == DepState.Ready);
             if (dr != null) return ($"Поезд №{dr.TrainNo} на пути О{dr.No} готов (тормоза опробованы) — отправьте его", $"Отправить с О{dr.No}", () => sim.DepartTrain(dr.No), 0, false);
             var dw = sim.Dep.Skip(1).FirstOrDefault(d => d.State == DepState.WaitLoco);
@@ -827,6 +854,7 @@ public sealed class YardForm : Form
             if (!sim.AutoOps)
             {
                 if (sim.Loco == HumpLocoState.AtHorb) return ("Роспуск окончен. Верните горочный локомотив на стоянку", "Вернуть горочный локомотив", () => sim.ReturnHumpLoco(), 0, false);
+                if (TransitAdvice() is var ta && ta.text != null) return ta;
                 var wait = sim.Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitLoco);
                 if (wait != null && sim.Loco == HumpLocoState.Standby)
                     return ($"Состав на пути П{wait.No} осмотрен. Подайте горочный локомотив в хвост состава", $"Локомотив под состав П{wait.No}", () => sim.SendHumpLoco(wait.No), 0, false);
@@ -920,6 +948,29 @@ public sealed class YardForm : Form
     }
 
     static string ModeName(YardMode m) => Variants.First(v => v.m == m).text;
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 27.11.2026] ПОДСКАЗКИ ВКЛ / ВЫКЛ, ТРАНЗИТ В ОБХОД ГОРКИ
+    // =================================================================
+    void ToggleHints()
+    {
+        hintsOn = !hintsOn;
+        try { if (HintsFile != null) File.WriteAllText(HintsFile, hintsOn ? "on" : "off"); } catch { }
+        Note(hintsOn ? "Подсказки включены" : "Подсказки выключены — включить снова: кнопка «Подсказки» вверху", false);
+    }
+
+    static string TransitText(Train t) => t == null ? "" : t.Cuts.Count == 1 && t.Cuts[0].Transit
+        ? $"сквозной поезд {t.Name}, {t.WagonCount} ваг." : $"{t.TransitCut?.Wagons.Count ?? 0} транзитных ваг. в хвосте поезда {t.Name}";
+
+    /// <summary>Подсказка «увести транзит» (text = null — не нужно).</summary>
+    (string text, string btn, Action act, int step, bool urgent) TransitAdvice()
+    {
+        if (sim.AutoOps || sim.TransitBusy) return (null, null, null, 0, false);
+        var a = sim.Arr.Skip(1).FirstOrDefault(x => x.State == ArrState.WaitTransit);
+        if (a == null || !sim.Dep.Skip(1).Any(d => d.State == DepState.Free)) return (null, null, null, 0, false);
+        int no = a.No;
+        return ($"На пути П{no}: {L.T(TransitText(a.Train))} — их не сортируют. Уведите по пути в обход горки в парк отправления", $"Транзит с П{no} в обход горки", () => sim.SendTransit(no), 0, false);
+    }
 
     void ChooseMode(YardMode m)
     {
@@ -1100,7 +1151,7 @@ public sealed class YardForm : Form
                 {
                     c.No.ToString(), c.Wagons.Count.ToString(), c.KindsText, c.Mass.ToString("0"),
                     L.T(c.Runner switch { Runner.Good => "хор.", Runner.Bad => "плох.", _ => "ср." }),
-                    c.Dest.ToString(), c.Route > 0 ? c.Route.ToString() : "—", c.Mark, CutStatus(c),
+                    c.Transit ? L.T("обход") : c.Dest.ToString(), c.Route > 0 ? c.Route.ToString() : "—", c.Mark, CutStatus(c),
                 };
                 ListViewItem it;
                 if (i < listok.Items.Count) it = listok.Items[i];
@@ -1110,7 +1161,7 @@ public sealed class YardForm : Form
                     listok.Items.Add(it);
                 }
                 for (int j = 0; j < cells.Length; j++) if (it.SubItems[j].Text != cells[j]) it.SubItems[j].Text = cells[j];
-                Color fc = c.Forbidden ? Color.FromArgb(255, 120, 100)
+                Color fc = c.Transit ? Color.FromArgb(90, 190, 195) : c.Forbidden ? Color.FromArgb(255, 120, 100)
                     : c.State == CutState.InTrain ? (c == t.Cuts.FirstOrDefault() ? Color.White : Color.Gainsboro)
                     : c.Track > 0 && c.Wagons.Any(w => w.Dest != c.Track) ? Color.FromArgb(255, 120, 100) : Color.FromArgb(120, 130, 140);
                 if (it.ForeColor != fc) it.ForeColor = fc;
@@ -1123,6 +1174,7 @@ public sealed class YardForm : Form
 
     string CutStatus(Cut c)
     {
+        if (c.Transit) return L.T(c.State == CutState.Gone ? "ушёл в обход горки" : "транзит — в обход горки");   // [27.11.2026]
         string s = c.State switch
         {
             CutState.InTrain => sim.ListokTrain?.Cuts.FirstOrDefault() == c ? "первый к горбу" : "в составе",
@@ -1165,11 +1217,16 @@ public sealed class YardForm : Form
                 foreach (var c in sim.Pushing?.Cuts.Take(1) ?? Enumerable.Empty<Cut>()) if (c.Route == 0) { if (!sim.Cuts.Any(x => x.Active && x.Track == c.Dest)) sim.SetShoe(c.Dest, true); sim.RouteButton(c.Dest); }
                 for (int r = 0; r < sim.Retarders.Length; r++) sim.SetRetarder(r, sim.Retarders[r].CutOn ? sim.Retarders[r].Advice : 0);
                 if (sim.Approaching != null && sim.Arr.Skip(1).FirstOrDefault(x => x.State == ArrState.Free && x.Train == null) is ArrTrack fa) sim.AcceptTrain(fa.No);
+                if (!sim.TransitBusy && sim.Arr.Skip(1).FirstOrDefault(x => x.State == ArrState.WaitTransit) is ArrTrack ft) sim.SendTransit(ft.No);
+                if (sim.Loco == HumpLocoState.Standby && sim.Arr.Skip(1).FirstOrDefault(x => x.State == ArrState.WaitLoco) is ArrTrack fl) sim.SendHumpLoco(fl.No);
+                if (sim.Loco == HumpLocoState.AtHorb) sim.ReturnHumpLoco();
+                for (int dd = 1; dd <= Lay.DepTracks; dd++) { if (sim.Dep[dd].State == DepState.WaitLoco) sim.OrderTrainLoco(dd); if (sim.Dep[dd].State == DepState.Ready) sim.DepartTrain(dd); }
             }
             var p = sim.Pushing;
             if (p != null && p.Cuts.Count > 0 && p.Cuts.All(c => c.Forbidden) && !p.Escort && p.Cuts[0].Head > -25)
             { sim.SetAspect(Aspect.Red); if (p.V == 0) { sim.StartEscort(); sim.SetAspect(Aspect.Yellow); } }
         }
+        if (ShotHover is PointF hp) view.HoverAt(hp);   // [27.11.2026] служебное: --hover x y
         RefreshPanel();
         Application.DoEvents();
         LangUi.Apply(this, true);
@@ -1206,4 +1263,15 @@ public sealed class YardForm : Form
         if (!File.Exists(path)) { MessageBox.Show(L.T("Файл инструкции не найден") + "\n" + path, Text); return; }
         try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); } catch (Exception ex) { MessageBox.Show(ex.Message, Text); }
     }
+}
+
+/// <summary>[ДОБАВЛЕНО 27.11.2026] Правая панель с прокруткой, которая сама не прыгает.</summary>
+/// <remarks>Обычная Panel с AutoScroll при каждой смене фокуса (кнопка с фокусом стала недоступной или скрылась —
+/// фокус ушёл на соседнюю) прокручивает себя к этой кнопке. Панель обновляется 5 раз в секунду, и прокрутка
+/// колесом «прилипала» к одному месту. Здесь панель остаётся там, куда её прокрутил человек.
+/// AutoScrollPosition, а не DisplayRectangle.Location: тот сдвинут на отступ панели (Padding 4), и панель
+/// при каждой смене фокуса уезжала на 4 точки вверх (исправлено 27.11.2026).</remarks>
+sealed class SteadyPanel : Panel
+{
+    protected override Point ScrollToControl(Control activeControl) => AutoScrollPosition;
 }

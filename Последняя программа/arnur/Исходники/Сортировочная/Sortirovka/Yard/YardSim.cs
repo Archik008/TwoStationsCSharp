@@ -39,7 +39,11 @@ public enum YardMode { Hump, HumpShunt, Training, Demo, Exam }
 
 public enum Aspect { Red, Yellow, YellowGreen, Green, RedN }
 
-public enum ArrState { Free, Arriving, Uncoupling, Inspection, WaitLoco, LocoComing, Ready, Pushing }
+// [27.11.2026] WaitTransit — осмотр окончен, в составе транзитные вагоны: их уводят в обход горки; TransitOut — уводят
+public enum ArrState { Free, Arriving, Uncoupling, Inspection, WaitLoco, LocoComing, Ready, Pushing, WaitTransit, TransitOut }
+/// <summary>[ДОБАВЛЕНО 27.11.2026] Категория грузового поезда — по нумерации поездов: сквозной 2001–2998,
+/// участковый 3001–3398, сборный 3401–3498 (вывозной 3501–3598 — с пути ремонта).</summary>
+public enum TrainKind { Through, Section, Pickup }
 public enum HumpLocoState { Standby, ToTrain, Coupled, AtHorb, Returning }
 public enum DepState { Free, Filling, WaitLoco, LocoComing, BrakeTest, Ready, Leaving }   // Ready — только в «Учебном» / «Экзамене»: ждёт команды «Отправить»
 
@@ -60,6 +64,10 @@ public sealed class Train
     public readonly Dictionary<int, bool> Passed = new();
     public int Lo = 1, Hi = Lay.Tracks;
     public double ReadySince;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Категория поезда и транзитная группа в хвосте (null — нет или уже увели).</summary>
+    public TrainKind Kind = TrainKind.Section;
+    public Cut TransitCut => Cuts.FirstOrDefault(c => c.Transit);
+    public string KindName => Kind switch { TrainKind.Through => "сквозной", TrainKind.Pickup => "сборный", _ => "участковый" };
     public int WagonCount => AllCuts.Sum(c => c.Wagons.Count);
     public double CutsLength => Cuts.Sum(c => c.Length);
     /// <summary>Передняя точка горочного локомотива (он за последним вагоном).</summary>
@@ -73,6 +81,10 @@ public sealed class ArrTrack
     public ArrState State;
     public Train Train;
     public double Until;
+    /// <summary>[27.11.2026] Нарушение «транзит не уведён вовремя» уже записано.</summary>
+    public bool Late;
+    /// <summary>[27.11.2026] Поездной локомотив отцеплен, но ждёт у головы состава: горловина занята надвигом.</summary>
+    public LocoKind LocoWait;
 }
 
 public sealed class DepTrack
@@ -201,8 +213,16 @@ public sealed class YardSim
     public event Action<string, bool> Log;
     public event Action Changed;
 
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Маневровый локомотив парка приёма занят: уводит транзитные вагоны в обход горки.</summary>
+    public bool TransitBusy;
+    /// <summary>Транзитных вагонов уведено в обход горки.</summary>
+    public int TransitSent;
+
     readonly Random rnd;
-    int nextTrainNo = 2001, nextDepNo = 3001, nextCutNo = 1;
+    // [ИЗМЕНЕНО 27.11.2026] номера поездов — по категориям (нумерация поездов): прибывают чётные, отправляются нечётные
+    int nextThrough = 2002, nextSection = 3002, nextPickup = 3402;
+    readonly Dictionary<int, int> nextDep = new() { [2000] = 2001, [3000] = 3001, [3400] = 3401, [3500] = 3501 };
+    int nextCutNo = 1;
     double nextArrival;
 
     /// <param name="setup">[26.11.2026] вариант и настройки до первого поезда (ApplyMode, ForceForbidden)</param>
@@ -212,7 +232,7 @@ public sealed class YardSim
         Edges = Lay.MakeEdges(out Switches, out Retarders);
         setup?.Invoke(this);
         // начало смены: поезд в парке приёма уже осмотрен, горочный локомотив прицеплен; второй — на подходе
-        var t = MakeTrain(1);
+        var t = MakeTrain(1, plain: true);   // первый — без транзита: его сразу распускают
         t.TrainLoco = null;
         PlaceInPark(t);
         Arr[1].State = ArrState.Ready;
@@ -266,21 +286,81 @@ public sealed class YardSim
         w.Mass = k.Tare + (loaded ? k.MaxLoad * (0.75 + 0.25 * rnd.NextDouble()) : 0);
         w.W0 = (loaded ? k.W0Loaded : k.W0Empty) * (0.85 + 0.3 * rnd.NextDouble());
         w.Number = k.Digit + rnd.Next(1000000, 9999999).ToString();
+        // [ДОБАВЛЕНО 27.11.2026] груз — для описания вагона при наведении мыши
+        if (loaded) { var cg = Rolling.Cargos(k); w.Cargo = cg[rnd.Next(cg.Length)]; }
         return w;
     }
 
     WagonKind KindFor(int dest) => Lay.Cur.KindFor(dest, rnd);
 
-    Train MakeTrain(int arr)
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Номер прибывающего поезда по категории (чётные).</summary>
+    int ArrNumber(TrainKind k)
     {
-        var t = new Train { No = nextTrainNo, Arr = arr, TrainLoco = Rolling.Train[rnd.Next(Rolling.Train.Length)] };
-        nextTrainNo += 2;
+        int n;
+        switch (k)
+        {
+            case TrainKind.Through: n = nextThrough; nextThrough = nextThrough >= 2998 ? 2002 : nextThrough + 2; break;
+            case TrainKind.Pickup: n = nextPickup; nextPickup = nextPickup >= 3498 ? 3402 : nextPickup + 2; break;
+            default: n = nextSection; nextSection = nextSection >= 3398 ? 3002 : nextSection + 2; break;
+        }
+        return n;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Номер поезда своего формирования (нечётные) по назначению пути k:
+    /// местные — сборный 3401…, ремонт — вывозной 3501…, участок — участковый 3001…, станция и далее — сквозной 2001….</summary>
+    public int DepNumber(int k)
+    {
+        string name = k >= 1 && k < TrackNames.Length ? TrackNames[k] : "";
+        int key = name.Contains("Мест", StringComparison.OrdinalIgnoreCase) || name.Contains("Сбор", StringComparison.OrdinalIgnoreCase) ? 3400
+                : name.Contains("Ремонт", StringComparison.OrdinalIgnoreCase) ? 3500
+                : name.Contains("Участ", StringComparison.OrdinalIgnoreCase) ? 3000 : 2000;
+        int n = nextDep[key];
+        nextDep[key] = n + 2 >= key + (key == 2000 ? 999 : key == 3000 ? 399 : 99) ? key + 1 : n + 2;
+        return n;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Транзитная группа: n вагонов одного назначения, без переработки на горке.</summary>
+    Cut TransitGroup(Train t, int n)
+    {
+        int dest = Lay.Cur.TransitDest(rnd);
+        var c = new Cut { No = nextCutNo++, Dest = dest, TrainNo = t.No, Transit = true };
+        var kind = KindFor(dest);
+        for (int i = 0; i < n; i++)
+        {
+            var w = MakeWagon(rnd.NextDouble() < 0.6 ? kind : KindFor(dest), dest);
+            w.Transit = true;
+            c.Wagons.Add(w);
+        }
+        return c;
+    }
+
+    /// <param name="plain">[27.11.2026] без транзитных вагонов (первый поезд смены)</param>
+    Train MakeTrain(int arr, bool plain = false)
+    {
+        var t = new Train { Arr = arr, TrainLoco = Rolling.Train[rnd.Next(Rolling.Train.Length)] };
+        // [ДОБАВЛЕНО 27.11.2026] сквозной поезд — весь транзитный (в обход горки); участковый / сборный — на роспуск,
+        // иногда с транзитной группой в хвосте (её отцепляют и уводят в обход горки до подачи горочного локомотива)
+        double kr = rnd.NextDouble();
+        bool through = !plain && !NoTransit && kr < 0.22, tail = !plain && !NoTransit && !through && kr < 0.47;
+        t.Kind = through ? TrainKind.Through : rnd.NextDouble() < 0.3 ? TrainKind.Pickup : TrainKind.Section;
+        t.No = ArrNumber(t.Kind);
+        if (through)
+        {
+            t.AllCuts.Add(TransitGroup(t, rnd.Next(6, 11)));
+            t.AllCuts[0].No = 1;
+            t.Cuts.AddRange(t.AllCuts);
+            foreach (var w in t.AllCuts[0].Wagons) w.TrainNo = t.No;
+            return t;
+        }
+        int transitN = tail ? rnd.Next(2, 5) : 0;
         // [ИЗМЕНЕНО 17.11.2026] поезд 6–10 вагонов (было 22–30): вагоны на схеме крупнее, роспуск нагляднее
         bool forb = rnd.NextDouble() < 0.45 || ForceForbidden;
-        int target = rnd.Next(6, 11) - (forb ? 1 : 0), count = 0;
+        int target = Math.Max(4, rnd.Next(6, 11) - (forb ? 1 : 0) - transitN), count = 0;
+        int local = Lay.Cur.LocalTrack;
         while (count < target)
         {
-            int dest = Lay.Cur.RandomDest(rnd);
+            // сборный поезд везёт больше местных вагонов
+            int dest = t.Kind == TrainKind.Pickup && local > 0 && rnd.NextDouble() < 0.4 ? local : Lay.Cur.RandomDest(rnd);
             if (t.AllCuts.Count > 0 && t.AllCuts[^1].Dest == dest) continue;
             int n = rnd.NextDouble() < 0.55 ? 1 : rnd.NextDouble() < 0.7 ? 2 : 3;
             n = Math.Min(n, target - count);
@@ -299,12 +379,18 @@ public sealed class YardSim
             c.Wagons.Add(MakeWagon(k, dest));
             t.AllCuts.Add(c);
         }
+        // [27.11.2026] транзитные — в самом хвосте: их отцепляют первыми, до подачи горочного локомотива
+        if (transitN > 0) t.AllCuts.Add(TransitGroup(t, transitN));
         // номера отцепов — по порядку в листке
         for (int i = 0; i < t.AllCuts.Count; i++) t.AllCuts[i].No = i + 1;
-        foreach (var c in t.AllCuts) c.Route = GacMode ? c.Dest : 0;
+        foreach (var c in t.AllCuts) c.Route = GacMode && !c.Transit ? c.Dest : 0;
+        foreach (var w in t.AllCuts.SelectMany(c => c.Wagons)) w.TrainNo = t.No;
         t.Cuts.AddRange(t.AllCuts);
         return t;
     }
+
+    /// <summary>[27.11.2026] Без транзитных вагонов (задания, где важно число распущенных поездов).</summary>
+    public bool NoTransit;
 
     void PlaceInPark(Train t)
     {
@@ -357,6 +443,7 @@ public sealed class YardSim
                 ArrState.Free => $"путь П{a} свободен — надвигать нечего",
                 ArrState.Inspection => $"на пути П{a} идёт осмотр состава (ПТО) — надвигать рано",
                 ArrState.WaitLoco or ArrState.LocoComing => $"к составу на пути П{a} не прицеплен горочный локомотив",
+                ArrState.WaitTransit or ArrState.TransitOut => $"на пути П{a} транзитные вагоны — сначала уведите их в обход горки",
                 _ => $"состав на пути П{a} не готов к роспуску",
             });
         Pushing = at.Train;
@@ -386,7 +473,7 @@ public sealed class YardSim
     {
         if (GacMode == gac) return;
         GacMode = gac;
-        if (gac) foreach (var t in Trains()) foreach (var c in t.AllCuts) if (c.Route == 0 && c.State == CutState.InTrain) c.Route = c.Dest;
+        if (gac) foreach (var t in Trains()) foreach (var c in t.AllCuts) if (c.Route == 0 && c.State == CutState.InTrain && !c.Transit) c.Route = c.Dest;
         // [ДОБАВЛЕНО 17.11.2026] ручной набор — маршруты, которые ГАЦ уже взяла из листка, стираются: набираете вы
         if (!gac) foreach (var t in Trains()) foreach (var c in t.AllCuts) if (c.State == CutState.InTrain && !(t.Escort && t.Cuts.Contains(c))) c.Route = 0;
         Say(gac ? "Маршруты отцепов: ГАЦ — из сортировочного листка" : "Маршруты отцепов: ручной набор — кнопка пути перед каждым отцепом");
@@ -400,7 +487,8 @@ public sealed class YardSim
         var t = ListokTrain;
         if (t == null) return Refuse("нет поезда в листке");
         var c = SelectedCut != null && t.AllCuts.Contains(SelectedCut) && SelectedCut.State == CutState.InTrain ? SelectedCut
-              : t.AllCuts.FirstOrDefault(x => x.State == CutState.InTrain && x.Route == 0);
+              : t.AllCuts.FirstOrDefault(x => x.State == CutState.InTrain && x.Route == 0 && !x.Transit);
+        if (c?.Transit == true) return Refuse($"отцеп {c.No} — транзитные вагоны: на горку не идут, их уводят в обход горки");
         if (c == null) return Refuse(GacMode ? "все отцепы уже с маршрутом (ГАЦ). Чтобы изменить — выберите отцеп в листке" : "у всех отцепов маршрут уже задан");
         c.Route = k;
         Say($"Отцеп {c.No}: маршрут на путь {k}" + (k != c.Dest ? $" (по листку — путь {c.Dest}!)" : ""));
@@ -538,8 +626,7 @@ public sealed class YardSim
         d.State = DepState.Filling;
         d.Late = false;
         d.From = k;
-        d.TrainNo = nextDepNo;
-        nextDepNo += 2;
+        d.TrainNo = DepNumber(k);
         ShuntBusy = true;
         Formed++;
         var pts = Lay.ToDeparture(k, d.No);
@@ -558,6 +645,79 @@ public sealed class YardSim
         };
         Movers.Add(m);
         Say($"Маневровый локомотив выводит {wagons.Count} ваг. с пути {k} в парк отправления (путь О{d.No})");
+        return true;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Увести транзитные вагоны с пути a парка приёма по пути в обход горки в парк отправления.
+    /// Сквозной поезд уходит целиком; у участкового / сборного отцепляют хвостовую транзитную группу.
+    /// Делает маневровый локомотив парка приёма: из депо по обходному пути к хвосту состава, потом с группой — в обход горки.</summary>
+    public bool SendTransit(int a, bool auto = false)
+    {
+        var at = Arr[a];
+        var t = at.Train;
+        var c = t?.TransitCut;
+        if (at.State != ArrState.WaitTransit || c == null)
+            return auto ? false : Refuse(at.State switch
+            {
+                ArrState.Inspection or ArrState.Uncoupling => $"на пути П{a} ещё идёт осмотр состава",
+                ArrState.TransitOut => $"с пути П{a} транзитные вагоны уже уводят",
+                _ => $"на пути П{a} нет транзитных вагонов",
+            });
+        if (TransitBusy) return auto ? false : Refuse("маневровый локомотив парка приёма занят — уводит другие транзитные вагоны");
+        if (at.LocoWait != null) return auto ? false : Refuse($"у головы состава на пути П{a} ещё стоит поездной локомотив — он уйдёт в депо, когда освободится горловина");
+        var d = Dep.Skip(1).FirstOrDefault(x => x.State == DepState.Free);
+        if (d == null) return auto ? false : Refuse("в парке отправления нет свободного пути");
+        bool whole = t.Cuts.Count == 1;
+        TransitBusy = true;
+        at.State = ArrState.TransitOut;
+        d.State = DepState.Filling;
+        d.Late = false;
+        d.From = c.Dest;
+        d.TrainNo = whole ? t.No : DepNumber(c.Dest);
+        int n = c.Wagons.Count;
+        float locoLen = (float)(Rolling.TEM18.Length * Lay.SceneScale);
+        var tail = Lay.At(c.Tail - 1, 1, a);
+        var m1 = new Mover { Pts = Lay.Cur.TransitLocoToTail(a, tail.X), Speed = 26 };
+        m1.Vehicles.Add((locoLen * 1.3f, Rolling.TEM18, null));
+        m1.Done = () =>
+        {
+            // локомотив прицепился к хвосту: группа уходит с пути
+            double lenPx = c.Wagons.Sum(w => w.Length * Lay.SceneScale);
+            double s1 = c.Tail, s0 = s1 + lenPx / Lay.ArrScale;
+            t.Cuts.Remove(c);
+            c.State = CutState.Gone;
+            LayoutTrain(t);
+            var pts = Lay.Cur.TransitPath(a, s0, s1, d.No);
+            var m2 = new Mover { Pts = pts, Speed = 30, Pos = Mover.Dist(pts[0], pts[1]) + locoLen };
+            m2.Vehicles.Add((locoLen, Rolling.TEM18, null));
+            for (int i = c.Wagons.Count - 1; i >= 0; i--) m2.Vehicles.Add(((float)(c.Wagons[i].Length * Lay.SceneScale), null, c.Wagons[i]));
+            m2.Done = () =>
+            {
+                d.Wagons.Clear();
+                d.Wagons.AddRange(c.Wagons);
+                d.State = DepState.WaitLoco;
+                d.Until = T + 15;
+                TransitBusy = false;
+                TransitSent += n;
+                if (whole)
+                {
+                    at.Train = null;
+                    at.State = ArrState.Free;
+                    if (ListokTrain == t) ListokTrain = Arr.Skip(1).Select(x => x.Train).FirstOrDefault(x => x != null && x.Cuts.Any(k => !k.Transit));
+                    Say($"Сквозной поезд {t.Name} ({n} ваг.) по пути в обход горки прибыл на путь О{d.No} парка отправления. Путь П{a} свободен");
+                }
+                else
+                {
+                    at.State = ArrState.WaitLoco;
+                    Say($"Транзитные вагоны ({n}) поезда {t.Name} — на пути О{d.No} парка отправления (поезд №{d.TrainNo}). Состав на пути П{a} ждёт горочный локомотив");
+                }
+            };
+            Movers.Add(m2);
+            Say(whole ? $"Сквозной поезд {t.Name} уходит с пути П{a} по пути в обход горки на путь О{d.No}"
+                      : $"Транзитные вагоны ({n}) отцеплены от хвоста поезда {t.Name} и уходят в обход горки на путь О{d.No}");
+        };
+        Movers.Add(m1);
+        Say($"Маневровый локомотив идёт из депо по обходному пути к хвосту состава {t.Name} (путь П{a}) — за транзитными вагонами");
         return true;
     }
 
@@ -1042,19 +1202,35 @@ public sealed class YardSim
         }
         foreach (var a in Arr.Skip(1))
         {
+            if (a.LocoWait != null && !ThroatBusy) { Say($"Путь П{a.No}: горловина свободна — поездной локомотив {a.LocoWait.Series} ушёл в депо"); LocoToDepot(a, a.LocoWait); }
             switch (a.State)
             {
                 case ArrState.Uncoupling when T >= a.Until:
                     UncoupleTrainLoco(a);
                     break;
-                case ArrState.Inspection when T >= a.Until:
-                    a.State = ArrState.WaitLoco;
-                    Say($"Путь П{a.No}: осмотр окончен, тормоза отпущены, сортировочный листок готов — состав ждёт горочный локомотив");
+                case ArrState.Inspection when T >= a.Until && a.LocoWait == null:
+                    // [ИЗМЕНЕНО 27.11.2026] транзитные вагоны — сначала увести в обход горки
+                    var tc = a.Train?.TransitCut;
+                    if (tc != null)
+                    {
+                        a.State = ArrState.WaitTransit;
+                        a.Until = T;
+                        Say(a.Train.Cuts.Count == 1
+                            ? $"Путь П{a.No}: осмотр окончен. Поезд {a.Train.Name} сквозной — без переработки на горке: отправьте его по пути в обход горки в парк отправления"
+                            : $"Путь П{a.No}: осмотр окончен. В хвосте поезда {a.Train.Name} {tc.Wagons.Count} транзитных ваг. — отцепите их и уведите в обход горки, потом подавайте горочный локомотив");
+                    }
+                    else
+                    {
+                        a.State = ArrState.WaitLoco;
+                        Say($"Путь П{a.No}: осмотр окончен, тормоза отпущены, сортировочный листок готов — состав ждёт горочный локомотив");
+                    }
                     break;
             }
         }
         if (AutoOps)
         {
+            // [27.11.2026] транзит в обход горки — сам
+            if (!TransitBusy && Arr.Skip(1).FirstOrDefault(a => a.State == ArrState.WaitTransit) is ArrTrack wt) SendTransit(wt.No, true);
             if (Loco == HumpLocoState.Standby)
             {
                 var w = Arr.Skip(1).Where(a => a.State == ArrState.WaitLoco).OrderBy(a => a.Until).FirstOrDefault();
@@ -1107,7 +1283,7 @@ public sealed class YardSim
             Approaching = MakeTrain(0);
             approachSince = T;
             approachLate = false;
-            Say($"ДСП: поезд {Approaching.Name} ({Approaching.WagonCount} ваг.) подходит к станции — назначьте путь парка приёма");
+            Say($"ДСП: поезд {Approaching.Name} ({Approaching.KindName}, {Approaching.WagonCount} ваг.) подходит к станции — назначьте путь парка приёма");
         }
         return true;
     }
@@ -1204,6 +1380,9 @@ public sealed class YardSim
             approachLate = true;
             Violate($"поезд {Approaching.Name} больше 3 минут ждёт у входного светофора, хотя есть свободный путь приёма", 3);
         }
+        foreach (var a in Arr.Skip(1))
+            if (a.State == ArrState.WaitTransit && !a.Late && T - a.Until > 180 && !TransitBusy && Dep.Skip(1).Any(d => d.State == DepState.Free))
+            { a.Late = true; Violate($"транзитные вагоны на пути П{a.No} больше 3 минут не уведены в обход горки", 2); }
         foreach (var d in Dep.Skip(1))
         {
             if (d.Late) continue;
@@ -1257,6 +1436,7 @@ public sealed class YardSim
     {
         t ??= MakeTrain(a.No);
         a.State = ArrState.Arriving;
+        a.Late = false;
         a.Train = null;
         var m = new Mover { Pts = Lay.ArrivalPath(a.No), Speed = 40 };
         m.Vehicles.Add(((float)(t.TrainLoco.Length * Lay.ArrScale), t.TrainLoco, null));
@@ -1266,7 +1446,9 @@ public sealed class YardSim
             PlaceInPark(t);
             a.State = ArrState.Uncoupling;
             a.Until = T + 20;
-            Say($"Поезд {t.Name} ({t.WagonCount} ваг., {t.TrainLoco.Series}) прибыл на путь П{a.No} парка приёма");
+            Say($"Поезд {t.Name} ({t.KindName}, {t.WagonCount} ваг., {t.TrainLoco.Series}) прибыл на путь П{a.No} парка приёма");
+            if (t.TransitCut is Cut tc)
+                Say(t.Cuts.Count == 1 ? $"Поезд {t.Name} весь транзитный — пойдёт в обход горки" : $"В хвосте поезда {t.Name} {tc.Wagons.Count} транзитных ваг. — пойдут в обход горки");
         };
         Movers.Add(m);
         Say($"ДСП: принимается поезд {t.Name} на путь П{a.No} парка приёма");
@@ -1276,14 +1458,30 @@ public sealed class YardSim
     {
         var t = a.Train;
         var loco = t.TrainLoco;
-        t.TrainLoco = null;
         a.State = ArrState.Inspection;
         a.Until = T + 120;
+        if (ListokTrain == null || (ListokTrain.Cuts.Count(c => !c.Transit) == 0 && Pushing == null)) ListokTrain = t;
+        // [ИЗМЕНЕНО 27.11.2026] в депо — через горловину и путь надвига; идёт надвиг — локомотив ждёт, пока горловина освободится
+        if (ThroatBusy)
+        {
+            a.LocoWait = loco;
+            Say($"Путь П{a.No}: поездной локомотив {loco.Series} отцеплен и ждёт, пока освободится горловина (идёт надвиг). Осмотр ПТО и коммерческий осмотр (2 мин)");
+            return;
+        }
+        LocoToDepot(a, loco);
+        Say($"Путь П{a.No}: поездной локомотив {loco.Series} отцеплен и ушёл в депо. Осмотр ПТО и коммерческий осмотр (2 мин)");
+    }
+
+    /// <summary>[27.11.2026] Горловина у пути надвига занята составом, который надвигают на горку.</summary>
+    bool ThroatBusy => Pushing != null && !Pushing.Escort && Pushing.LocoFront - Rolling.TEM18.Length < Lay.SPushTrack + 25;
+
+    void LocoToDepot(ArrTrack a, LocoKind loco)
+    {
+        if (a.Train != null) a.Train.TrainLoco = null;
+        a.LocoWait = null;
         var m = new Mover { Pts = Lay.LocoToDepot(a.No), Speed = 30 };
         m.Vehicles.Add(((float)(loco.Length * Lay.SceneScale) * 1.3f, loco, null));
         Movers.Add(m);
-        if (ListokTrain == null || (ListokTrain.Cuts.Count == 0 && Pushing == null)) ListokTrain = t;
-        Say($"Путь П{a.No}: поездной локомотив {loco.Series} отцеплен и ушёл в депо. Осмотр ПТО и коммерческий осмотр (2 мин)");
     }
 
     void Depart(DepTrack d)
