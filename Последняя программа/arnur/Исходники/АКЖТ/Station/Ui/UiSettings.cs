@@ -132,6 +132,19 @@ public static class UiSettings
         Changed?.Invoke();
     }
 
+    // ------------------------ [ДОБАВЛЕНО 27.11.2026] подсекции ------------------------
+    /// <summary>Сколько подсекций участка занимает локомотив (вагон — одну). Модель берёт значение в TrainSim.LocoSlots.</summary>
+    public static int LocoSlots { get; private set; } = 1;
+
+    public static void SetLocoSlots(int n)
+    {
+        n = Math.Clamp(n, 1, 10);
+        if (n == LocoSlots) return;
+        LocoSlots = n;
+        Save();
+        Changed?.Invoke();
+    }
+
     // ------------------------ файл ------------------------
 
     static string FilePath => Path.Combine(Path.GetDirectoryName(DispatchLink.SettingsFile) ?? AppContext.BaseDirectory, "интерфейс.txt");
@@ -141,6 +154,7 @@ public static class UiSettings
     {
         Mode = UiMode.Engineer;
         overrides.Clear();
+        LocoSlots = 1;
         try
         {
             if (!File.Exists(FilePath)) return;
@@ -151,6 +165,7 @@ public static class UiSettings
                 if (eq < 0) continue;
                 string key = line[..eq].Trim(), val = line[(eq + 1)..].Trim();
                 if (key == "режим" && Enum.TryParse<UiMode>(val, out var m)) Mode = m;
+                else if (key == "локомотив_подсекций" && int.TryParse(val, out int ls)) LocoSlots = Math.Clamp(ls, 1, 10);   // [ДОБАВЛЕНО 27.11.2026]
                 else if (key.Contains('.'))
                 {
                     var parts = key.Split('.');
@@ -167,7 +182,8 @@ public static class UiSettings
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
-            var lines = new List<string> { "# Режим интерфейса и панели (кнопка «Параметры»). Режимы: Engineer, Training, Work, Classic", $"режим = {Mode}" };
+            var lines = new List<string> { "# Режим интерфейса и панели (кнопка «Параметры»). Режимы: Engineer, Training, Work, Classic", $"режим = {Mode}",
+                                           $"локомотив_подсекций = {LocoSlots}" };   // [ДОБАВЛЕНО 27.11.2026]
             foreach (var (m, o) in overrides)
                 foreach (var (id, v) in o) lines.Add($"{m}.{id} = {(v ? 1 : 0)}");
             File.WriteAllLines(FilePath, lines);

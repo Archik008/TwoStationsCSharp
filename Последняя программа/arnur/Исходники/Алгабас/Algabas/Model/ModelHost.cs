@@ -31,6 +31,8 @@ public static class ModelHost
     public static void Start()
     {
         Model = new RailModel();
+        // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: сколько локомотивов и вагонов вмещает участок — по его длине на схеме
+        Model.Trains.SectionSlots = Ui.ShuntUi.SlotsBy(() => Model.Algabas.View.Geo);
         var il = Model.IL;
         il.Log += (m, k) => Log?.Invoke(m, k);
         il.Changed += () => dirty = true;
@@ -51,6 +53,7 @@ public static class ModelHost
         DispatchLink.SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StationAlgabas", "server.txt");
         Ui.UiSettings.Load();   // [ДОБАВЛЕНО 28.10.2026] режим интерфейса и панели (интерфейс.txt рядом с server.txt)
+        Model.Trains.LocoSlots = Ui.UiSettings.LocoSlots;   // [ДОБАВЛЕНО 27.11.2026] подсекций на локомотив («Параметры»)
         Dispatch = new DispatchMirror(il, Model.Trains, "akzht", "АКЖТ",
             own: new[] { ("Ч", "Ч"), ("2-ОП", "2-ОП") },
             mirror: new[] { ("НА", "НА-ПОСТ"), ("1-ОП", "1-ОП") },

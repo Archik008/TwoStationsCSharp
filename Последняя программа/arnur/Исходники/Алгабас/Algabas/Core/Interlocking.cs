@@ -56,6 +56,8 @@ public partial class Interlocking   // [ИЗМЕНЕНО 21.10.2026] втора�
     // [ДОБАВЛЕНО 20.10.2026, этап 2 — занятие] события для подсчёта результатов студента (Core/Training.cs)
     /// <summary>Маршрут не задан (враждебность, занятость…): маршрут, причина.</summary>
     public event Action<RailRoute, string> RouteRefused;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Проверка маршрута извне (ограждение состава — Core/Shunting.cs): причина отказа или null.</summary>
+    public Func<RailRoute, string> ExtraCheck;
     /// <summary>Поезд проследовал поездной маршрут (маршрут разомкнулся за поездом или поезд принят на путь).</summary>
     public event Action<RailRoute> TrainPassed;
     /// <summary>Маршрут отменён дежурным при поезде на участке приближения (пошла искусственная разделка).</summary>
@@ -113,6 +115,7 @@ public partial class Interlocking   // [ИЗМЕНЕНО 21.10.2026] втора�
     public string CheckRoute(RailRoute r)
     {
         if (r.Active) return $"маршрут {r.Name} уже задан";
+        if (ExtraCheck?.Invoke(r) is { } extra) return extra;   // [ДОБАВЛЕНО 27.11.2026]
 
         foreach (var a in ActiveRoutes)
             if (a.Start == r.Start)

@@ -1188,6 +1188,7 @@ class RailSchemePanel : Panel
             g.DrawString(L.T(txt), fSmallBold, tb, r, center);
             ShuntUi.DrawWagonStrip(g, t, r);                     // [ДОБАВЛЕНО 26.11.2026] вагоны сцепа и отцепленные
             ShuntUi.DrawHints(g, t, r, fSmallBold, hintRects);   // [ДОБАВЛЕНО 26.11.2026] «Прицепиться» / «Отцепиться…»
+            ShuntUi.DrawMarks(g, t, r, fSmallBold);              // [ДОБАВЛЕНО 27.11.2026] ограждён, осмотр
         }
         // [ДОБАВЛЕНО 23.10.2026, этап 4] номер настоящего поезда на макете — на первом его участке
         foreach (var grp in IL.Sections.Values.Where(s => s.HwTrainNo > 0 && s.TrainCount == 0).GroupBy(s => s.HwTrainNo))
@@ -1566,7 +1567,9 @@ class RailSchemePanel : Panel
         m.Items.Add(new ToolStripSeparator());
         // [ИЗМЕНЕНО 18.11.2026] виртуальным поездом управляем в любом режиме; ручная занятость — по-прежнему по «Параметрам»
         bool virt = UiSettings.Show(UiSettings.ManualOcc);
-        m.Items.Add($"Развернуть (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
+        // [ИЗМЕНЕНО 26.11.2026, третья правка] «Развернуть» → «Сменить направление»: развернуть поезд физически нельзя,
+        // меняется направление движения этого поезда (локомотив тянул — теперь толкает)
+        m.Items.Add($"Сменить направление (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
         m.Items.Add(t.Shunting ? "Сделать поездным" : "Сделать маневровым", null, (_, _) => sim.SetShunting(t, !t.Shunting));
         if (sec != null && (virt || sec.ManualOcc))
         {
@@ -1582,6 +1585,8 @@ class RailSchemePanel : Panel
         RadioUi.AddTrainItems(m, t, this);   // [ДОБАВЛЕНО 23.10.2026, этап 4] номер и индекс, радиосвязь, предупреждение, бланк
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Неисправность… (журнал ДУ-46)", null, (_, _) => Du46Ui.Open("T:" + t.Number));
+        m.Items.Add(new ToolStripSeparator());   // [ДОБАВЛЕНО 27.11.2026] убрать этот поезд со схемы
+        m.Items.Add($"Убрать поезд №{t.Number} со схемы", null, (_, _) => sim.Remove(t));
         return m;
     }
 

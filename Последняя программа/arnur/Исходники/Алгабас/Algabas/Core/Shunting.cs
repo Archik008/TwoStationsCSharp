@@ -105,6 +105,31 @@ public static class Shunting
         sim.Spawned += OnSpawned;
         sim.Exited += OnExited;
         il.Ticked += Tick;
+        il.ExtraCheck = FenceCheck;   // [ДОБАВЛЕНО 27.11.2026]
+    }
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 27.11.2026] ОГРАЖДЕНИЕ СОСТАВА (осмотр, ТО): стоит, маршрут на его участок не задаётся,
+    //  маневровый к нему не подъезжает (TrainSim). Ставит и снимает ДСП (ПКМ по поезду → «Оградить состав»).
+    // =================================================================
+
+    public static string SetFence(VirtualTrain t, bool on)
+    {
+        if (t.Fenced == on) return null;
+        if (on && !Standing(t)) return "состав движется — сначала остановите (радиосвязь «Остановка»)";
+        t.Fenced = on;
+        il.Say($"Состав №{t.Number} на {t.Head?.Label}: {(on ? "ограждён (осмотр)" : "ограждение снято")}", LogKind.Train);
+        Training.Note($"Состав №{t.Number} на {t.Head?.Label} {(on ? "ограждён" : "— ограждение снято")}");
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Маршрут через участок, на участок или от светофора, перед которым стоит ограждённый состав (его отправление), — отказ.</summary>
+    static string FenceCheck(RailRoute r)
+    {
+        var f = sim.Trains.FirstOrDefault(t => t.Fenced && t.Cells.Any(c => r.Sections.Contains(c) || c == r.Dest || c == r.Start?.Approach));
+        return f == null ? null : $"на {f.Head?.Label} ограждён состав №{f.Number} (осмотр)";
     }
 
     /// <summary>ПНП программы (Model/ScheduleSetup.cs): название и тупик, на котором он.</summary>
@@ -202,7 +227,8 @@ public static class Shunting
         t.InspectAsked = true;
         double at = Du46.Now + rnd.Next(180, 361);
         inspections.Add((at, t));
-        Training.Note($"Состав №{t.Number} предъявлен к осмотру (ПТО)");
+        // [ИЗМЕНЕНО 27.11.2026] в журнал урока — ограждён ли состав
+        Training.Note($"Состав №{t.Number} предъявлен к осмотру (ПТО){(t.Fenced ? ", состав ограждён" : ", состав не ограждён")}");
         Changed?.Invoke();
     }
 
@@ -258,6 +284,10 @@ public static class Shunting
         if (loco.NoLoco) return "это вагоны без локомотива";
         if (index < 0 || index >= loco.Consist.Count) return "выберите вагон, с которого отцепить";
         if (!loco.StopOrder && loco.Waiting.Length == 0) return "состав движется — сначала остановите (радиосвязь «Остановка»)";
+        // [ДОБАВЛЕНО 27.11.2026] вагоны впереди упёрлись в хвост стоящего поезда — сцепились автосцепкой:
+        // отцепленные от локомотива остаются в составе поезда, локомотив уходит с остальными
+        if (loco.WagonsAhead && TrainNear(loco) is { } tr && Standing(tr) && TailToward(tr, loco))
+            return GiveToTrain(loco, tr, index);
         var cut = loco.Consist.Skip(index).ToList();
         loco.Consist.RemoveRange(index, cut.Count);
         loco.Wagons = loco.Consist.Count;
@@ -306,11 +336,105 @@ public static class Shunting
     public static bool CanUncouple(VirtualTrain t) =>
         t != null && !t.NoLoco && !t.Leaving && t.Shunting && t.Consist.Count > 0 && Standing(t);
 
+    // ---- [ДОБАВЛЕНО 26.11.2026, вторая правка] прицепить вагоны к поезду ----
+    // Маневровый подаёт вагоны к хвосту поезда на соседнем участке (пути) — дальше не едет: «впереди поезд».
+    // «Прицепить к поезду»: вагоны уходят в натурный лист поезда (к хвосту), локомотив встаёт на путь поезда
+    // за его хвостом (как в жизни: заехал на путь) — дальше от выходного этого пути есть маршруты в его сторону.
+
+    /// <summary>Поезд (не отцепленные вагоны) с той стороны локомотива, где его вагоны, — вплотную.</summary>
+    public static VirtualTrain TrainNear(VirtualTrain loco)
+    {
+        if (loco.Head == null || loco.Consist.Count == 0) return null;
+        // [ДОБАВЛЕНО 27.11.2026] заехал на путь к хвосту поезда — поезд на том же участке (TrainSim.JoinAt)
+        var toward = loco.WagonsAhead ? loco.Dir : Opp(loco.Dir);
+        var same = sim.Trains.FirstOrDefault(x => x != loco && !x.NoLoco && !x.Leaving && !x.Fenced && x.LeftBy == loco && x.LeftDir == toward &&
+                                                  x.Cells.Intersect(loco.Cells).Any());
+        if (same != null) return same;
+        var at = (loco.WagonsAhead ? sim.Peek(loco.Head, loco.Dir) : sim.Peek(loco.Cells[^1], Opp(loco.Dir)))?.Section;
+        // [ИЗМЕНЕНО 27.11.2026] к ограждённому составу не прицепляют
+        return at == null ? null : sim.Trains.FirstOrDefault(x => x != loco && !x.NoLoco && !x.Leaving && !x.Fenced && x.Cells.Contains(at));
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Хвост поезда — к локомотиву: на одном участке (заехал к хвосту) или поезд рядом
+    /// направлен от локомотива (от него в сторону вагонов). [ИЗМЕНЕНО 27.11.2026] было: шаг назад от хвоста поезда —
+    /// на перегоне (путь с одним направлением) хода назад по топологии нет, и хвост принимался за голову.</summary>
+    static bool TailToward(VirtualTrain train, VirtualTrain loco) =>
+        (train.LeftBy == loco && train.Cells.Intersect(loco.Cells).Any()) ||
+        train.Dir == (loco.WagonsAhead ? loco.Dir : Opp(loco.Dir));
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Вагоны локомотива с index (дальние, у хвоста поезда) — в состав поезда.</summary>
+    static string GiveToTrain(VirtualTrain loco, VirtualTrain train, int index)
+    {
+        var toTrain = loco.WagonsAhead ? loco.Dir : Opp(loco.Dir);
+        var cut = loco.Consist.Skip(index).ToList();
+        loco.Consist.RemoveRange(index, cut.Count);
+        loco.Wagons = loco.Consist.Count;
+        if (loco.Consist.Count == 0) loco.WagonsAhead = false;
+        cut.Reverse();                    // ближний к поезду вагон — первым за его хвостом
+        train.Consist.AddRange(cut);
+        train.Wagons = train.Consist.Count;
+        if (train.Cells.Intersect(loco.Cells).Any()) { train.LeftBy = loco; train.LeftDir = toTrain; }
+        loco.StopOrder = true;
+        loco.Waiting = "";
+        il.Say($"Маневровый №{loco.Number}: {cut.Count} ваг. прицеплено к поезду №{train.Number} на {train.Cells[^1].Label} — {Summary(train.Consist)}", LogKind.Train);
+        Training.Note($"Прицепка вагонов: №{loco.Number} → поезд №{train.Number}, {cut.Count} ваг. ({Summary(cut)}) на {train.Cells[^1].Label}");
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>Подсказка «Прицепить к поезду»: маневровый с вагонами стоит вплотную к стоящему поезду.</summary>
+    public static bool CanAttach(VirtualTrain t) =>
+        t != null && !t.NoLoco && !t.Leaving && t.Shunting && Standing(t) && TrainNear(t) is { } x && Standing(x);
+
+    /// <summary>Прицепить все вагоны маневрового к хвосту поезда рядом. null — прицеплены, иначе причина.</summary>
+    public static string AttachToTrain(VirtualTrain loco)
+    {
+        var train = TrainNear(loco);
+        if (train == null) return "рядом нет поезда — подайте вагоны вплотную к хвосту поезда";
+        if (!Standing(train)) return $"поезд №{train.Number} движется";
+        // хвост поезда смотрит на локомотив (к голове — там локомотив поезда — вагоны не прицепляют)
+        if (!TailToward(train, loco))   // [ИЗМЕНЕНО 27.11.2026] и на одном участке с ним
+            return $"вагоны прицепляют к хвосту поезда №{train.Number}, а не к его голове";
+        var toTrain = loco.WagonsAhead ? loco.Dir : Opp(loco.Dir);
+        var cut = loco.Consist.AsEnumerable().Reverse().ToList();   // ближний к поезду вагон — первым за его хвостом
+        train.Consist.AddRange(cut);
+        train.Wagons = train.Consist.Count;
+        loco.Consist.Clear();
+        loco.Wagons = 0;
+        loco.WagonsAhead = false;
+        // локомотив встаёт на путь поезда (шаг, как при движении): прежний участок освобождается
+        var to = train.Cells[^1];
+        if (!loco.Cells.Contains(to) || loco.Cells.Count > 1)   // [ИЗМЕНЕНО 27.11.2026] уже на пути поезда — остаётся
+        {
+            foreach (var c in loco.Cells) c.TrainCount = Math.Max(0, c.TrainCount - 1);
+            loco.Cells.Clear();
+            loco.Cells.Add(to);
+            to.TrainCount++;
+        }
+        train.LeftBy = loco;        // сквозь поезд локомотив не проедет
+        train.LeftDir = toTrain;
+        loco.StopOrder = true;
+        loco.Waiting = "";
+        il.Say($"Маневровый №{loco.Number}: {cut.Count} ваг. прицеплено к поезду №{train.Number} на {to.Label} — {Summary(train.Consist)}", LogKind.Train);
+        Training.Note($"Прицепка вагонов: №{loco.Number} → поезд №{train.Number}, {cut.Count} ваг. ({Summary(cut)}) на {to.Label}");
+        il.ComputeAspects();
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return null;
+    }
+
     /// <summary>Поставить локомотив: маневровый, без вагонов, стоит (поехать — «Продолжить» по радиосвязи).</summary>
+    // [ИЗМЕНЕНО 26.11.2026, третья правка] подсекции: можно и на участок к отцепленным вагонам, если хватает длины участка.
     public static VirtualTrain PlaceLoco(TrackSection at, Dir dir)
     {
-        var t = sim.Spawn(at, dir, true);
+        var t = sim.Spawn(at, dir, true, joinWagons: true);
         if (t == null) return null;
+        foreach (var g in sim.Trains.Where(x => x != t && x.NoLoco && x.Cells.Contains(at)))
+        {
+            g.LeftBy = t;                     // вагоны — у упора тупика, иначе впереди локомотива
+            g.LeftDir = WagonSide(at, t);
+        }
         t.StopOrder = true;
         il.Say($"Локомотив №{t.Number} поставлен на {at.Label} и стоит — «Ехать» в меню локомотива (ПКМ)", LogKind.Train);
         Training.Note($"Поставлен локомотив №{t.Number} на {at.Label}");
@@ -319,24 +443,34 @@ public static class Shunting
     }
 
     /// <summary>Поставить вагон (грузовой — род случайный, или пассажирский). На участке уже стоят отцепленные
-    /// вагоны — вагон добавляется к ним; иначе участок должен быть свободен. null — поставлен, иначе причина.</summary>
+    /// вагоны — вагон добавляется к ним; иначе участок должен быть свободен. null — поставлен, иначе причина.
+    /// [ИЗМЕНЕНО 26.11.2026, третья правка] подсекции: вагонов на участке — сколько вмещает его длина
+    /// (TrainSim.Capacity); можно и к стоящему на участке локомотиву (у упора тупика, иначе впереди него).</summary>
     public static string PlaceWagon(TrackSection at, bool passenger)
     {
         var kind = passenger ? PassengerKind : Kinds[rnd.Next(Kinds.Length)].code;
         var w = NewWagon(kind, "");
         var here = sim.Trains.Where(x => !x.Leaving && x.Cells.Contains(at)).ToList();
-        var g = here.Count == 1 && here[0].NoLoco ? here[0] : null;
+        var loco = here.FirstOrDefault(x => !x.NoLoco);
+        bool other = at.ManualOcc || at.FaultOcc || at.HwOcc || at.RemoteOcc;
+        if (other || (loco != null && (here.Count(x => !x.NoLoco) > 1 || !Standing(loco) || loco.Cells.Count > 1)))
+        {
+            il.Say($"Нельзя поставить вагон: участок {at.Label} занят", LogKind.Refuse);
+            return $"участок {at.Label} занят";
+        }
+        if (sim.SlotsFree(at) < 1)
+        {
+            il.Say($"Нельзя поставить вагон: на участке {at.Label} нет места (подсекций {sim.Capacity(at)}, все заняты)", LogKind.Refuse);
+            return $"на участке {at.Label} нет места";
+        }
+        var g = here.FirstOrDefault(x => x.NoLoco);
         if (g == null)
         {
-            if (at.Occupied)
-            {
-                il.Say($"Нельзя поставить вагон: участок {at.Label} занят", LogKind.Refuse);
-                return $"участок {at.Label} занят";
-            }
             g = new VirtualTrain { Number = ++groupNo, Dir = Dir.Right, Shunting = true, NoLoco = true, Category = "вагоны" };
             g.Cells.Add(at);
             at.TrainCount++;
             sim.Trains.Add(g);
+            if (loco != null) { g.LeftBy = loco; g.LeftDir = WagonSide(at, loco); }
         }
         g.Consist.Add(w);
         g.Wagons = g.Consist.Count;
@@ -346,6 +480,35 @@ public static class Shunting
         il.NotifyChanged();
         Changed?.Invoke();
         return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] С какой стороны локомотива на одном с ним участке стоят вагоны:
+    /// у упора тупика, иначе впереди локомотива.</summary>
+    static Dir WagonSide(TrackSection at, VirtualTrain loco) =>
+        sim.Peek(at, Dir.Left)?.Buffer == true ? Dir.Left : sim.Peek(at, Dir.Right)?.Buffer == true ? Dir.Right : loco.Dir;
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Вагоны на пути с начала занятия (расписание урока): без локомотива,
+    /// закреплены башмаками по норме. Вместимость пути не проверяется — так задал преподаватель.</summary>
+    public static VirtualTrain PlaceStanding(TrackSection at, int freight, int passenger)
+    {
+        if (freight + passenger <= 0) return null;
+        var g = sim.Trains.FirstOrDefault(x => x.NoLoco && x.Cells.Contains(at));
+        if (g == null)
+        {
+            g = new VirtualTrain { Number = ++groupNo, Dir = Dir.Right, Shunting = true, NoLoco = true, Category = "вагоны" };
+            g.Cells.Add(at);
+            at.TrainCount++;
+            sim.Trains.Add(g);
+        }
+        for (int i = 0; i < freight; i++) g.Consist.Add(NewWagon(Kinds[rnd.Next(Kinds.Length)].code, ""));
+        for (int i = 0; i < passenger; i++) g.Consist.Add(NewWagon(PassengerKind, ""));
+        g.Wagons = g.Consist.Count;
+        foreach (var w in g.Consist.Take(ShoesNeeded(g.Consist.Count))) w.Shoe = true;
+        il.Say($"На {at.Label} стоят вагоны ({g.Consist.Count}) — {Summary(g.Consist)}, закреплены башмаками", LogKind.Train);
+        il.ComputeAspects();
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return g;
     }
 
     /// <summary>Убрать отцепленные вагоны со схемы (поставленные для упражнения).</summary>
@@ -489,7 +652,8 @@ public static class Shunting
             if (!sim.Trains.Contains(t)) continue;
             t.Inspected = true;
             Du46.Message("ПТО", "осмотрщик Нурланов", "T:" + t.Number,
-                $"Состав поезда №{t.Number} осмотрен, тормоза опробованы, неисправностей нет. К отправлению готов.", false, record: false);
+                $"Состав поезда №{t.Number} осмотрен, тормоза опробованы, неисправностей нет. К отправлению готов." +
+                (t.Fenced ? " Ограждение можно снять." : ""), false, record: false);   // [ИЗМЕНЕНО 27.11.2026] ограждение
             Training.Note($"ПТО: состав №{t.Number} осмотрен");
         }
         CheckSecured(now);

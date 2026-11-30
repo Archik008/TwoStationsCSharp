@@ -348,6 +348,12 @@ public class AkzhtLayout
             Route(true, CH3, M9, P7T, "Ч3 → путь 7", new[] { SP17, SP15, M7P, SP9 }, new[] { P(SW17), P(SW13_15), P(SW9_11) });
             Route(true, CH5, M9, P7T, "Ч5 → путь 7", new[] { SP17, SP15, M7P, SP9 }, new[] { M(SW17), P(SW13_15), P(SW9_11) });
             Route(true, CH1, M9, P7T, "Ч1 → путь 7", new[] { SP5_13, SP3_11, SP9 }, new[] { P(SW5_7), P(SW13_15), P(SW1_3), M(SW9_11) });
+            // [ДОБАВЛЕНО 27.11.2026] пути 2 и 4 ↔ путь 7 (задание преподавателей: вагоны с пути 4 на тупиковый путь 7 и обратно):
+            // через 19-7СП (19 — по пути), 5-13СП (5/7 минус, 13/15 плюс), 3-11СП (1/3 плюс), 9/11 минус
+            Route(true, CH4, M9, P7T, "Ч4 → путь 7", new[] { SP19_7, SP5_13, SP3_11, SP9 }, new[] { M(SW19), M(SW5_7), P(SW13_15), P(SW1_3), M(SW9_11) });
+            Route(true, CH2, M9, P7T, "Ч2 → путь 7", new[] { SP19_7, SP5_13, SP3_11, SP9 }, new[] { P(SW19), M(SW5_7), P(SW13_15), P(SW1_3), M(SW9_11) });
+            Route(true, M9, CH4, P4T, "М9 → путь 4", new[] { SP9, SP3_11, SP5_13, SP19_7 }, new[] { M(SW9_11), P(SW1_3), P(SW13_15), M(SW5_7), M(SW19) });
+            Route(true, M9, CH2, P2T, "М9 → путь 2", new[] { SP9, SP3_11, SP5_13, SP19_7 }, new[] { M(SW9_11), P(SW1_3), P(SW13_15), M(SW5_7), P(SW19) });
         }
     }
 

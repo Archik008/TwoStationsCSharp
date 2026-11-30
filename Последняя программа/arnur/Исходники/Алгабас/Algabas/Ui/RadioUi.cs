@@ -25,6 +25,31 @@ public static class RadioUi
         m.Items.Add(t.Shunting ? "Маневровая работа…" : "Расформировать, маневровая работа…", null, (_, _) => Shunt(t, owner));
         if (t.Consist.Count > 0) m.Items.Add("Натурный лист…", null, (_, _) => ShuntUi.OpenShunt(t, owner, true));
         if (t.Derailed) m.Items.Add("Вызвать восстановительный поезд…", null, (_, _) => ShuntUi.AskRecovery(t, owner));
+        // [ДОБАВЛЕНО 27.11.2026] осмотр (ПТО) и ограждение — и поездного состава, без расформирования; оповещение по ГГС
+        if (!t.NoLoco)
+        {
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add(new ToolStripMenuItem(t.Inspected ? "Осмотрен ПТО" : t.InspectAsked ? "Предъявлен к осмотру (ПТО осматривает)" : "Предъявить к осмотру (ПТО)",
+                                              null, (_, _) => Shunting.Inspect(t)) { Enabled = !t.InspectAsked });
+            m.Items.Add(t.Fenced ? "Снять ограждение состава" : "Оградить состав (осмотр)", null, (_, _) =>
+            {
+                var err = Shunting.SetFence(t, !t.Fenced);
+                if (err != null) MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Ограждение"));
+            });
+        }
+        m.Items.Add("Объявить по ГГС…", null, (_, _) => OpenPa(owner, t));
+    }
+
+    // ---- [ДОБАВЛЕНО 27.11.2026] ГГС: окно оповещения (Core/Radio.cs — шаблоны и журнал) ----
+    static PaForm pa;
+
+    public static void OpenPa(Control owner, VirtualTrain t = null)
+    {
+        if (pa == null || pa.IsDisposed) { pa = new PaForm(); pa.Show(owner.FindForm()); }
+        if (t != null) pa.SetTrain(t);
+        if (pa.WindowState == FormWindowState.Minimized) pa.WindowState = FormWindowState.Normal;
+        pa.BringToFront();
+        pa.Activate();
     }
 
     /// <summary>Маневровая работа с поездом: поезд сначала расформировывают (становится маневровым составом).</summary>
@@ -525,3 +550,99 @@ class RestrictionForm : Form
         CancelButton = no;
     }
 }
+// ---------------------------------------------------------------------
+//  [ДОБАВЛЕНО 27.11.2026] ГГС — громкоговорящая связь: оповещение пассажиров и работников станции
+// ---------------------------------------------------------------------
+class PaForm : Form
+{
+    readonly ComboBox tpl = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 260 };
+    readonly ComboBox train = new() { Width = 110 };
+    readonly ComboBox track = new() { Width = 110 };
+    readonly TextBox text = new() { Dock = DockStyle.Fill, Multiline = true, Font = new Font("Segoe UI", 11f) };
+    readonly ListView log = new() { Dock = DockStyle.Fill, View = View.Details, FullRowSelect = true, GridLines = true };
+    bool filling;
+
+    public PaForm()
+    {
+        Text = "ГГС — громкоговорящая связь";
+        Font = new Font("Segoe UI", 9.5f);
+        Size = new Size(760, 520);
+        MinimumSize = new Size(620, 400);
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        foreach (var x in Radio.PaTemplates) tpl.Items.Add(x.title);
+        tpl.SelectedIndex = 0;
+        foreach (var n in Schedule.TrackNames) track.Items.Add(n);
+        FillTrains();
+
+        var top = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(6) };
+        Label Lb(string s) => new() { Text = s, AutoSize = true, Margin = new Padding(8, 7, 2, 0) };
+        top.Controls.AddRange(new Control[] { Lb("Оповещение:"), tpl, Lb("Поезд №"), train, Lb("Путь"), track });
+        var bSay = RadioUi.Btn("Объявить");
+        bSay.Click += (_, _) =>
+        {
+            var (_, who, _) = Radio.PaTemplates[Math.Max(0, tpl.SelectedIndex)];
+            Radio.Announce(who, text.Text);
+        };
+        var bClose = RadioUi.Btn("Закрыть");
+        bClose.Click += (_, _) => Close();
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, Padding = new Padding(6) };
+        bottom.Controls.AddRange(new Control[] { bSay, bClose,
+            new Label { Text = "Текст можно поправить перед объявлением", AutoSize = true, ForeColor = Color.DimGray, Margin = new Padding(10, 9, 0, 0) } });
+        var textBox = new Panel { Dock = DockStyle.Top, Height = 90, Padding = new Padding(6, 0, 6, 6) };
+        textBox.Controls.Add(text);
+        foreach (var (c, w) in new[] { ("Время", 60), ("Кому", 140), ("Текст", 520) }) log.Columns.Add(c, w);
+        Controls.Add(log);
+        Controls.Add(new Label { Text = "Оповещения за занятие:", Dock = DockStyle.Top, Height = 20, Padding = new Padding(6, 2, 0, 0) });
+        Controls.Add(textBox);
+        Controls.Add(top);
+        Controls.Add(bottom);
+
+        tpl.SelectedIndexChanged += (_, _) => Compose();
+        train.TextChanged += (_, _) => { if (!filling) Compose(); };
+        track.TextChanged += (_, _) => { if (!filling) Compose(); };
+        train.DropDown += (_, _) => FillTrains();
+        Radio.PaChanged += FillLog;
+        FormClosed += (_, _) => Radio.PaChanged -= FillLog;
+        Compose();
+        FillLog();
+    }
+
+    void FillTrains()
+    {
+        filling = true;
+        var cur = train.Text;
+        train.Items.Clear();
+        foreach (var t in ModelHost.Model.Trains.Trains.Where(t => !t.NoLoco && !t.Leaving).OrderBy(t => t.Number)) train.Items.Add(t.Number.ToString());
+        train.Text = cur;
+        filling = false;
+    }
+
+    /// <summary>Поезд из меню: номер и путь, на котором он стоит.</summary>
+    public void SetTrain(VirtualTrain t)
+    {
+        filling = true;
+        train.Text = t.Number.ToString();
+        track.Text = Schedule.TrackName(t.Head);
+        filling = false;
+        Compose();
+    }
+
+    void Compose()
+    {
+        var (_, _, f) = Radio.PaTemplates[Math.Max(0, tpl.SelectedIndex)];
+        if (f.Length == 0) return;   // «свой текст» — не трогаем то, что написано
+        text.Text = string.Format(f, train.Text.Trim().Length > 0 ? train.Text.Trim() : "…", track.Text.Trim().Length > 0 ? track.Text.Trim() : "…");
+    }
+
+    void FillLog()
+    {
+        if (IsDisposed) return;
+        log.BeginUpdate();
+        log.Items.Clear();
+        foreach (var r in Radio.PaLog) log.Items.Add(new ListViewItem(r));
+        log.EndUpdate();
+        if (log.Items.Count > 0) log.EnsureVisible(log.Items.Count - 1);
+    }
+}
+

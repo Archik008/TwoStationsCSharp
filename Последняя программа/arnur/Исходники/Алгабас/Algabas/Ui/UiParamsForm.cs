@@ -53,12 +53,22 @@ class UiParamsForm : Form
             y += 37;
         }
 
+        // [ДОБАВЛЕНО 27.11.2026] подсекции: сколько занимает локомотив (вагон — одну)
+        Controls.Add(new Label { Text = "Локомотив занимает подсекций:", AutoSize = true, Location = new Point(14, 583) });
+        var locoSlots = new NumericUpDown { Minimum = 1, Maximum = 10, Value = UiSettings.LocoSlots, Width = 56, Location = new Point(232, 580) };
+        tips.SetToolTip(locoSlots, "Участок делится на подсекции по длине на схеме; вагон занимает одну, локомотив — столько");
+        Controls.Add(locoSlots);
         var bApply = new Button { Text = "Применить", Size = new Size(120, 34), Location = new Point(476, 576), DialogResult = DialogResult.OK };
         var bReset = new Button { Text = "По умолчанию", Size = new Size(130, 34), Location = new Point(602, 576) };
         var bClose = new Button { Text = "Закрыть", Size = new Size(100, 34), Location = new Point(738, 576), DialogResult = DialogResult.Cancel };
         bReset.Click += (_, _) => { foreach (var (id, cb) in boxes) cb.Checked = UiSettings.DefaultShow(shown, id); };
         tips.SetToolTip(bReset, "Галочки — как задумано для выбранного режима");
-        bApply.Click += (_, _) => UiSettings.Apply(shown, boxes.ToDictionary(kv => kv.Key, kv => kv.Value.Checked));
+        bApply.Click += (_, _) =>
+        {
+            UiSettings.SetLocoSlots((int)locoSlots.Value);   // [ДОБАВЛЕНО 27.11.2026]
+            if (StationApp.Model.ModelHost.Model is { } model) model.Trains.LocoSlots = UiSettings.LocoSlots;
+            UiSettings.Apply(shown, boxes.ToDictionary(kv => kv.Key, kv => kv.Value.Checked));
+        };
         Controls.AddRange(new Control[] { bApply, bReset, bClose });
         AcceptButton = bApply;
         CancelButton = bClose;

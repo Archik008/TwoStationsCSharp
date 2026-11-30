@@ -37,6 +37,8 @@ public static class ModelHost
     public static void Start(string path)
     {
         Model = new RailModel(path);
+        // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: сколько локомотивов и вагонов вмещает участок — по его длине на схеме
+        Model.Trains.SectionSlots = Ui.ShuntUi.SlotsBy(() => Model.Layout.View.Geo);
         var il = Model.IL;
         il.Log += (m, k) => Log?.Invoke(m, k);
         il.Changed += () => dirty = true;
@@ -45,6 +47,7 @@ public static class ModelHost
         DispatchLink.StationName = Model.Layout.View.Title;
         DispatchLink.SettingsFile = Path.Combine(SettingsDir, "server.txt");
         Ui.UiSettings.Load();     // режим интерфейса и панели (интерфейс.txt рядом с server.txt)
+        Model.Trains.LocoSlots = Ui.UiSettings.LocoSlots;   // [ДОБАВЛЕНО 27.11.2026] подсекций на локомотив («Параметры»)
         Dispatch = new DispatchMirror(il, Model.Trains, "none", "—",
             own: Array.Empty<(string, string)>(), mirror: Array.Empty<(string, string)>(),
             sharedLines: Array.Empty<(string, DirectionLine)>(), sharedSections: Array.Empty<(string, string)>());

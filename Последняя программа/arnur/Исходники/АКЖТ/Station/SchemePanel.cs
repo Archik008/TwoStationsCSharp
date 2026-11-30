@@ -316,13 +316,14 @@ class RailSchemePanel : Panel
 
     // ---------------------- пути ----------------------
     // [ИЗМЕНЕНО 20.10.2026] setting — маршрут устанавливается, светофор ещё не открылся: мигает (как в Python TrainSt)
-    Color PieceColor(TrackPiece p, out bool releasing, out bool setting)
+    // [ИЗМЕНЕНО 27.11.2026] ignoreOcc — цвет без занятости (подсекции: свободная часть участка)
+    Color PieceColor(TrackPiece p, out bool releasing, out bool setting, bool ignoreOcc = false)
     {
         releasing = false;
         setting = false;
         var sec = IL.Sections[p.SectionId];
         if (TargetBlink && targetSecs.Contains(p.SectionId)) return TargetColor;   // [23.11.2026] путь назначения — можно кликнуть
-        if (sec.Occupied) return OccColor;
+        if (sec.Occupied && !ignoreOcc) return OccColor;
         foreach (var r in IL.ActiveRoutes)
         {
             if (!r.Pieces.Contains(p.Id)) continue;
@@ -357,6 +358,9 @@ class RailSchemePanel : Panel
 
             if (p.SwitchId == null)
             {
+                // [ДОБАВЛЕНО 27.11.2026] подсекции: локомотив и вагоны заняли участок не целиком — красным только их часть
+                if (col == OccColor && ShuntUi.DrawPartOccupied(g, G, p, IL.Sections[p.SectionId],
+                                                               PieceColor(p, out _, out _, ignoreOcc: true), OccColor, 5f)) continue;
                 using var pen = new Pen(col, 5f);
                 g.DrawLines(pen, p.Pts);
                 continue;
@@ -624,6 +628,7 @@ class RailSchemePanel : Panel
             g.DrawString(L.T(txt), fSmallBold, tb, r, center);
             ShuntUi.DrawWagonStrip(g, t, r);                     // [ДОБАВЛЕНО 26.11.2026] вагоны сцепа и отцепленные
             ShuntUi.DrawHints(g, t, r, fSmallBold, hintRects);   // [ДОБАВЛЕНО 26.11.2026] «Прицепиться» / «Отцепиться…»
+            ShuntUi.DrawMarks(g, t, r, fSmallBold);              // [ДОБАВЛЕНО 27.11.2026] ограждён, осмотр
         }
         // [ДОБАВЛЕНО 23.10.2026, этап 4] номер настоящего поезда на макете — на первом его участке
         foreach (var grp in IL.Sections.Values.Where(s => s.HwTrainNo > 0 && s.TrainCount == 0).GroupBy(s => s.HwTrainNo))
@@ -958,7 +963,9 @@ class RailSchemePanel : Panel
         m.Items.Add(new ToolStripSeparator());
         // [ИЗМЕНЕНО 18.11.2026] виртуальным поездом управляем в любом режиме; ручная занятость — по-прежнему по «Параметрам»
         bool virt = UiSettings.Show(UiSettings.ManualOcc);
-        m.Items.Add($"Развернуть (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
+        // [ИЗМЕНЕНО 26.11.2026, третья правка] «Развернуть» → «Сменить направление»: развернуть поезд физически нельзя,
+        // меняется направление движения этого поезда (локомотив тянул — теперь толкает)
+        m.Items.Add($"Сменить направление (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
         m.Items.Add(t.Shunting ? "Сделать поездным" : "Сделать маневровым", null, (_, _) => sim.SetShunting(t, !t.Shunting));
         if (sec != null && (virt || sec.ManualOcc))
         {
@@ -974,6 +981,8 @@ class RailSchemePanel : Panel
         RadioUi.AddTrainItems(m, t, this);   // [ДОБАВЛЕНО 23.10.2026, этап 4] номер и индекс, радиосвязь, предупреждение, бланк
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Неисправность… (журнал ДУ-46)", null, (_, _) => Du46Ui.Open("T:" + t.Number));
+        m.Items.Add(new ToolStripSeparator());   // [ДОБАВЛЕНО 27.11.2026] убрать этот поезд со схемы
+        m.Items.Add($"Убрать поезд №{t.Number} со схемы", null, (_, _) => sim.Remove(t));
         return m;
     }
 

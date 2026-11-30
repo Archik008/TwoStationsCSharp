@@ -716,7 +716,7 @@ public static class Training
             du46 = Du46.Records,
             trains = Schedule.Events,             // [ДОБАВЛЕНО 22.10.2026, этап 5] для ГИД
             scheduleName = Schedule.Data?.Name,
-            docs = Journals.ReportDocs().Concat(Shunting.ReportDocs()).Concat(RecoveryDoc()).ToList(),   // [ДОБАВЛЕНО 23.10.2026, этапы 4, 7]
+            docs = Journals.ReportDocs().Concat(Shunting.ReportDocs()).Concat(RecoveryDoc()).Concat(Radio.PaDocs()).ToList(),   // [ДОБАВЛЕНО 23.10.2026, этапы 4, 7] [27.11.2026 — ГГС]
             supplied = Shunting.Supplied, removed = Shunting.Removed, localDeparted = Shunting.LocalDeparted,
         });
         Active = false;
