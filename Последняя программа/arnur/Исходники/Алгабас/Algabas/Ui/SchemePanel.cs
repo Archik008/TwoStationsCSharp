@@ -422,14 +422,15 @@ class RailSchemePanel : Panel
 
     // ---------------------- пути ----------------------
     // [ИЗМЕНЕНО 20.10.2026] setting — маршрут устанавливается, светофор ещё не открылся: мигает (как в Python TrainSt)
-    Color PieceColor(TrackPiece p, out bool releasing, out bool setting)
+    // [ИЗМЕНЕНО 30.11.2026] ignoreOcc — цвет без занятости (подсекции: свободная часть участка), как у АКЖТ
+    Color PieceColor(TrackPiece p, out bool releasing, out bool setting, bool ignoreOcc = false)
     {
         releasing = false;
         setting = false;
         var sec = IL.Sections[p.SectionId];
         if (TargetBlink && targetSecs.Contains(p.SectionId)) return TargetColor;   // [23.11.2026] путь назначения — можно кликнуть
         if (DraftSections != null && DraftSections.Contains(p.SectionId)) return RouteColor;   // [ДОБАВЛЕНО 13.11.2026] черновик маршрута
-        if (sec.Occupied) return OccColor;
+        if (sec.Occupied && !ignoreOcc) return OccColor;
         foreach (var r in IL.ActiveRoutes)
         {
             if (!r.Pieces.Contains(p.Id)) continue;
@@ -503,6 +504,9 @@ class RailSchemePanel : Panel
 
             if (p.SwitchId == null)
             {
+                // [ДОБАВЛЕНО 30.11.2026] подсекции: локомотив и вагоны заняли участок не целиком — красным только их часть
+                if (col == OccColor && ShuntUi.DrawPartOccupied(g, G, p, IL.Sections[p.SectionId],
+                                                               PieceColor(p, out _, out _, ignoreOcc: true), OccColor, 5f)) continue;
                 using var pen = new Pen(col, 5f);
                 g.DrawLines(pen, p.Pts);
                 continue;
