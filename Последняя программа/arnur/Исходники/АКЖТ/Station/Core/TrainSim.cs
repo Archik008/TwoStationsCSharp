@@ -218,7 +218,8 @@ public class TrainSim
     /// подсекций; стоящий поезд, целиком на этом участке и хвостом к нам, — всегда (заезд на путь к хвосту поезда).</summary>
     List<VirtualTrain> JoinAt(VirtualTrain t, TrackSection from, TrackSection s)
     {
-        if (s.TrainCount == 0 || !t.Shunting || t.NoLoco || s.ManualOcc || s.FaultOcc || s.HwOcc || s.RemoteOcc) return null;
+        // [ИЗМЕНЕНО 30.11.2026] и локомотив в поездном режиме (категория «локомотив»), как Shunting.IsLoco
+        if (s.TrainCount == 0 || !(t.Shunting || t.Category == "локомотив") || t.NoLoco || s.ManualOcc || s.FaultOcc || s.HwOcc || s.RemoteOcc) return null;
         var here = Trains.Where(x => x != t && x.Cells.Contains(s)).ToList();
         bool train = false;
         foreach (var x in here)
@@ -254,7 +255,9 @@ public class TrainSim
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
         if (t.Consist.Count > 0) t.WagonsAhead = !t.WagonsAhead;   // [ДОБАВЛЕНО 26.11.2026]
         t.Timer = 0;
-        t.Waiting = "";
+        // [ИЗМЕНЕНО 30.11.2026] стоял — так и стоит до следующего шага (было: причина стиралась, и 2 с поезд считался
+        // движущимся — «Отцепиться» отвечало «состав движется»)
+        t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";
         il.Say($"Поезд №{t.Number} сменил направление: теперь едет {(t.Dir == Dir.Right ? "→" : "←")}", LogKind.Train);
         il.NotifyChanged();
         return true;
@@ -265,7 +268,7 @@ public class TrainSim
     {
         if (t.Shunting == shunting) return;
         t.Shunting = shunting;
-        t.Waiting = "";
+        t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";   // [ИЗМЕНЕНО 30.11.2026] как в Reverse
         il.Say($"Поезд №{t.Number}: режим — {t.ModeText}", LogKind.Train);
         il.NotifyChanged();
     }

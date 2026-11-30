@@ -3207,6 +3207,7 @@
 "лесоматериалы": "timber",
 "линию пути": "the track line",
 "линию пути {0}": "track line {0}",
+"лок.": "loco",
 "локомотив": "locomotive",
 "локомотив на путь О{0} уже заказан": "a locomotive for track О{0} is already ordered",
 "локомотив ←": "locomotive ←",

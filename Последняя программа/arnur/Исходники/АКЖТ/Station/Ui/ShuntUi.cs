@@ -215,7 +215,7 @@ public static class ShuntUi
     /// <summary>ПКМ по маневровому: ехать / остановиться (по радиосвязи), прицепиться, отцепиться.</summary>
     public static void AddLocoItems(ContextMenuStrip m, VirtualTrain t, Control owner)
     {
-        if (t.NoLoco || !t.Shunting) return;
+        if (!Shunting.IsLoco(t)) return;   // [ИЗМЕНЕНО 30.11.2026] было !t.Shunting — и поездной локомотив
         m.Items.Add(new ToolStripSeparator());
         if (t.StopOrder) m.Items.Add("Ехать (по радиосвязи «Продолжайте движение»)", null, (_, _) => Radio.Go(t, t.Number));
         else m.Items.Add("Остановиться (по радиосвязи)", null, (_, _) => Radio.Stop(t, t.Number));
@@ -318,6 +318,7 @@ public static class ShuntUi
     {
         if (t.NoLoco) return;
         var marks = new List<(string text, Color back)>();
+        if (!t.Shunting && Shunting.IsLoco(t)) marks.Add(("лок.", Color.FromArgb(20, 110, 100)));   // [ДОБАВЛЕНО 30.11.2026] поездной локомотив
         if (t.Fenced) marks.Add(("огр.", Color.FromArgb(200, 30, 30)));
         if (t.InspectAsked && !t.Inspected) marks.Add(("ПТО", Color.FromArgb(40, 90, 200)));
         else if (t.Inspected) marks.Add(("осм.", Color.FromArgb(30, 130, 60)));

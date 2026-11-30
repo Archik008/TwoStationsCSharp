@@ -329,12 +329,17 @@ public static class Shunting
     public static bool Standing(VirtualTrain t) => t.StopOrder || t.Waiting.Length > 0;
 
     /// <summary>Подсказка «Прицепиться»: маневровый локомотив стоит вплотную к отцепленным вагонам.</summary>
+    /// <summary>[ДОБАВЛЕНО 30.11.2026] Локомотив: маневровый или поездной с категорией «локомотив» (на перегон локомотив
+    /// уходит поездным и так приходит на соседнюю станцию — там он тоже локомотив: подсказки, «Ехать», сцепка).</summary>
+    public static bool IsLoco(VirtualTrain t) => t != null && !t.NoLoco && (t.Shunting || t.Category == "локомотив");
+
+    // [ИЗМЕНЕНО 30.11.2026] t.Shunting → IsLoco(t) (и в CanUncouple, CanAttach)
     public static bool CanCouple(VirtualTrain t) =>
-        t != null && !t.NoLoco && !t.Leaving && t.Shunting && Standing(t) && GroupNear(t) != null;
+        t != null && !t.Leaving && IsLoco(t) && Standing(t) && GroupNear(t) != null;
 
     /// <summary>Подсказка «Отцепиться»: маневровый локомотив с вагонами стоит.</summary>
     public static bool CanUncouple(VirtualTrain t) =>
-        t != null && !t.NoLoco && !t.Leaving && t.Shunting && t.Consist.Count > 0 && Standing(t);
+        t != null && !t.Leaving && IsLoco(t) && t.Consist.Count > 0 && Standing(t);
 
     // ---- [ДОБАВЛЕНО 26.11.2026, вторая правка] прицепить вагоны к поезду ----
     // Маневровый подаёт вагоны к хвосту поезда на соседнем участке (пути) — дальше не едет: «впереди поезд».
@@ -385,7 +390,7 @@ public static class Shunting
 
     /// <summary>Подсказка «Прицепить к поезду»: маневровый с вагонами стоит вплотную к стоящему поезду.</summary>
     public static bool CanAttach(VirtualTrain t) =>
-        t != null && !t.NoLoco && !t.Leaving && t.Shunting && Standing(t) && TrainNear(t) is { } x && Standing(x);
+        t != null && !t.Leaving && IsLoco(t) && Standing(t) && TrainNear(t) is { } x && Standing(x);
 
     /// <summary>Прицепить все вагоны маневрового к хвосту поезда рядом. null — прицеплены, иначе причина.</summary>
     public static string AttachToTrain(VirtualTrain loco)
