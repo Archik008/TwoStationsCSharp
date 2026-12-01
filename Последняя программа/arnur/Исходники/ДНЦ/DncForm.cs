@@ -237,8 +237,20 @@ public class DncForm : Form
         }
         flow.Controls.Add(Title("Журнал"));
 
+        // [ИЗМЕНЕНО 01.12.2026] панель прокручивается: на невысоком экране нижние разделы («Режим станций»,
+        // «Управление локомотивами») обрезались. Было: flow прямо в side (Dock = Top, без прокрутки).
+        var top = new Panel { Dock = DockStyle.Top, AutoScroll = true, BackColor = SideBg };
+        flow.Dock = DockStyle.None;
+        flow.Location = Point.Empty;
+        top.Controls.Add(flow);
+        side.Width += SystemInformation.VerticalScrollBarWidth;   // место под полосу прокрутки
+        flow.MaximumSize = new Size(side.Width - side.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth, 0);   // без полосы по ширине
+        void FitTop() => top.Height = Math.Min(flow.Height + 2, Math.Max(150, side.ClientSize.Height - side.Padding.Vertical - 110));
+        side.Resize += (_, _) => FitTop();
+        flow.SizeChanged += (_, _) => FitTop();
         side.Controls.Add(lstLog);
-        side.Controls.Add(flow);
+        side.Controls.Add(top);
+        FitTop();
     }
 
     void AddLog(string m)
