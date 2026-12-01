@@ -26,6 +26,8 @@ public static class Settings
     public static readonly HashSet<string> Hidden = new();
     /// <summary>[ДОБАВЛЕНО 18.11.2026] Режим интерфейса у всех станций: Work — «Медеуский» (по умолчанию), Classic — «Павлодарский», [26.11.2026] Training — «Учебный».</summary>
     public static string Mode = "Work";
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление локомотивами (машинист) — у всех станций.</summary>
+    public static bool Manual;
     /// <summary>[ДОБАВЛЕНО 18.11.2026] Порядок схем задал диспетчер (перетаскивание, ◀ ▶); иначе — по стыкам путей.</summary>
     public static bool ManualOrder;
     /// <summary>[ДОБАВЛЕНО 19.11.2026] Где панель управления на двух мониторах: auto — на основном мониторе (как у АКЖТ
@@ -58,6 +60,7 @@ public static class Settings
                         break;
                     case "hide": if (v.IndexOf('|') > 0) Hidden.Add(v); break;
                     case "mode": if (v is "Work" or "Classic" or "Training") Mode = v; break;
+                    case "manual": Manual = v == "1"; break;   // [ДОБАВЛЕНО 01.12.2026]
                     case "order": ManualOrder = v == "manual"; break;
                     case "panel": if (v is "auto" or "left" or "right") PanelSide = v; break;
                 }
@@ -71,7 +74,8 @@ public static class Settings
         try
         {
             Directory.CreateDirectory(Dir);
-            var lines = new List<string> { $"server={Server}", $"max={Max}", "zoom=" + Zoom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), $"mode={Mode}", $"order={(ManualOrder ? "manual" : "auto")}", $"panel={PanelSide}" };
+            var lines = new List<string> { $"server={Server}", $"max={Max}", "zoom=" + Zoom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), $"mode={Mode}", $"order={(ManualOrder ? "manual" : "auto")}", $"panel={PanelSide}",
+                                     $"manual={(Manual ? 1 : 0)}" };   // [ДОБАВЛЕНО 01.12.2026]
             lines.AddRange(Tiles.Select(t => $"tile={t.station}|{t.scheme}"));
             lines.AddRange(Hidden.Select(h => $"hide={h}"));
             File.WriteAllLines(FilePath, lines);

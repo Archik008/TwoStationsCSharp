@@ -12,6 +12,7 @@ class UiParamsForm : Form
     readonly Dictionary<UiMode, RadioButton> modes = new();
     readonly Dictionary<string, CheckBox> boxes = new();
     readonly Label hint;
+    readonly CheckBox manual;   // [ДОБАВЛЕНО 01.12.2026]
     UiMode shown;
 
     public UiParamsForm()
@@ -58,6 +59,11 @@ class UiParamsForm : Form
         var locoSlots = new NumericUpDown { Minimum = 1, Maximum = 10, Value = UiSettings.LocoSlots, Width = 56, Location = new Point(232, 580) };
         tips.SetToolTip(locoSlots, "Участок делится на подсекции по длине на схеме; вагон занимает одну, локомотив — столько");
         Controls.Add(locoSlots);
+        // [ДОБАВЛЕНО 01.12.2026] учебный режим: ручное управление локомотивами — машинист (программа «Машинист»)
+        manual = new CheckBox { Text = "Ручное управление локомотивами (машинист)", AutoSize = false, Size = new Size(300, 42),
+                                Location = new Point(14, 528), Checked = UiSettings.ManualDrive };
+        tips.SetToolTip(manual, "Локомотивы ведёт машинист в программе «Машинист»: светофоры на них не действуют.\nОбычно включает ДНЦ — сразу для всех станций.");
+        Controls.Add(manual);
         var bApply = new Button { Text = "Применить", Size = new Size(120, 34), Location = new Point(476, 576), DialogResult = DialogResult.OK };
         var bReset = new Button { Text = "По умолчанию", Size = new Size(130, 34), Location = new Point(602, 576) };
         var bClose = new Button { Text = "Закрыть", Size = new Size(100, 34), Location = new Point(738, 576), DialogResult = DialogResult.Cancel };
@@ -67,6 +73,8 @@ class UiParamsForm : Form
         {
             UiSettings.SetLocoSlots((int)locoSlots.Value);   // [ДОБАВЛЕНО 27.11.2026]
             if (StationApp.Model.ModelHost.Model is { } model) model.Trains.LocoSlots = UiSettings.LocoSlots;
+            if (shown == UiMode.Training && manual.Checked != StationApp.Core.Driver.Manual)   // [ДОБАВЛЕНО 01.12.2026]
+                StationApp.Core.Driver.SetManual(manual.Checked, "«Параметры» станции");
             UiSettings.Apply(shown, boxes.ToDictionary(kv => kv.Key, kv => kv.Value.Checked));
         };
         Controls.AddRange(new Control[] { bApply, bReset, bClose });
@@ -80,6 +88,7 @@ class UiParamsForm : Form
     void ShowMode(UiMode m)
     {
         shown = m;
+        manual.Visible = m == UiMode.Training;   // [ДОБАВЛЕНО 01.12.2026] галочка — в учебном режиме
         hint.Text = UiSettings.ModeHint(m);
         foreach (var (id, cb) in boxes) cb.Checked = UiSettings.Show(m, id);
     }

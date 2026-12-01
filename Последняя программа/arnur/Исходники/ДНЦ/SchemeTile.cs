@@ -55,6 +55,7 @@ public class SchemeTile : Panel
         bLeft.Click += (_, _) => MoveClicked?.Invoke(this, -1);
         bRight.Click += (_, _) => MoveClicked?.Invoke(this, +1);
         bCtl.Click += (_, _) => ControlClicked?.Invoke(this);
+        bCtl.Visible = !DncForm.DriverMode;   // [ДОБАВЛЕНО 01.12.2026] у машиниста «Управлять» нет
         bClose.Click += (_, _) => CloseClicked?.Invoke(this);
         bCtl.BackColor = Color.FromArgb(219, 0, 105);
         bCtl.ForeColor = Color.White;

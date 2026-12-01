@@ -414,6 +414,7 @@ static class TrainingInput
         {
             ["schemes"] = schemes, ["popup"] = HasPopup(), ["bg"] = main.BackColor.ToArgb(), ["ui"] = items,
             ["mode"] = UiSettings.Mode.ToString(),   // режим интерфейса — ДНЦ держит его одинаковым у всех станций
+            ["manual"] = StationApp.Core.Driver.Manual,   // [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами — тоже задаёт ДНЦ
             ["sel"] = SelInfo(), ["lines"] = LinesInfo(), ["routes"] = wantRoutes ? RoutesInfo() : null,
             ["trains"] = TrainsOnShared(),
             ["vt"] = wantRoutes ? VirtualTrainsInfo() : null   // [ДОБАВЛЕНО 19.11.2026] виртуальные поезда — для ДНЦ

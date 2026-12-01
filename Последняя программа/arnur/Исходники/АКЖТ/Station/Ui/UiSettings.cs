@@ -136,6 +136,17 @@ public static class UiSettings
     /// <summary>Сколько подсекций участка занимает локомотив (вагон — одну). Модель берёт значение в TrainSim.LocoSlots.</summary>
     public static int LocoSlots { get; private set; } = 1;
 
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление локомотивами (машинист, Core/Driver.cs) — «Параметры» или ДНЦ.</summary>
+    public static bool ManualDrive { get; private set; }
+
+    public static void SetManualDrive(bool on)
+    {
+        if (on == ManualDrive) return;
+        ManualDrive = on;
+        Save();
+        Changed?.Invoke();
+    }
+
     public static void SetLocoSlots(int n)
     {
         n = Math.Clamp(n, 1, 10);
@@ -155,6 +166,7 @@ public static class UiSettings
         Mode = UiMode.Engineer;
         overrides.Clear();
         LocoSlots = 1;
+        ManualDrive = false;   // [ДОБАВЛЕНО 01.12.2026]
         try
         {
             if (!File.Exists(FilePath)) return;
@@ -166,6 +178,7 @@ public static class UiSettings
                 string key = line[..eq].Trim(), val = line[(eq + 1)..].Trim();
                 if (key == "режим" && Enum.TryParse<UiMode>(val, out var m)) Mode = m;
                 else if (key == "локомотив_подсекций" && int.TryParse(val, out int ls)) LocoSlots = Math.Clamp(ls, 1, 10);   // [ДОБАВЛЕНО 27.11.2026]
+                else if (key == "ручное_управление") ManualDrive = val == "1";   // [ДОБАВЛЕНО 01.12.2026]
                 else if (key.Contains('.'))
                 {
                     var parts = key.Split('.');
@@ -183,7 +196,8 @@ public static class UiSettings
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var lines = new List<string> { "# Режим интерфейса и панели (кнопка «Параметры»). Режимы: Engineer, Training, Work, Classic", $"режим = {Mode}",
-                                           $"локомотив_подсекций = {LocoSlots}" };   // [ДОБАВЛЕНО 27.11.2026]
+                                           $"локомотив_подсекций = {LocoSlots}",   // [ДОБАВЛЕНО 27.11.2026]
+                                           $"ручное_управление = {(ManualDrive ? 1 : 0)}" };   // [ДОБАВЛЕНО 01.12.2026]
             foreach (var (m, o) in overrides)
                 foreach (var (id, v) in o) lines.Add($"{m}.{id} = {(v ? 1 : 0)}");
             File.WriteAllLines(FilePath, lines);

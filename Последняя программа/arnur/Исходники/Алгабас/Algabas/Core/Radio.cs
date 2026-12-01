@@ -459,6 +459,7 @@ public static class Radio
         index = t.Index, category = t.Category, lng = t.Long, heavy = t.Heavy, oversize = t.Oversize, wagons = t.Wagons,
         speed = t.SpeedLimit, warned = t.Warned,
         consist = Shunting.ConsistWire(t),   // [ДОБАВЛЕНО 23.10.2026, этап 7] натурный лист
+        driver = t.Driver, drive = t.Drive, cab = t.Cab.ToString(), placed = t.Placed,   // [ДОБАВЛЕНО 01.12.2026] машинист ведёт дальше у соседа
     };
 
     public static void ApplyPassport(VirtualTrain t, JsonElement d)
@@ -471,6 +472,11 @@ public static class Radio
         if (S("category").Length > 0) t.Category = S("category");
         (t.Long, t.Heavy, t.Oversize, t.Wagons, t.SpeedLimit, t.Warned) = (B("lng"), B("heavy"), B("oversize"), I("wagons"), I("speed"), B("warned"));
         if (d.TryGetProperty("consist", out var c)) Shunting.ApplyConsist(t, c);   // [ДОБАВЛЕНО 23.10.2026, этап 7]
+        // [ДОБАВЛЕНО 01.12.2026] машинист, ход, кабина (Core/Driver.cs)
+        t.Driver = S("driver");
+        t.Drive = B("drive");
+        t.Placed = B("placed");
+        if (Enum.TryParse<Dir>(S("cab"), out var cab)) t.Cab = cab;
     }
 
     // =================================================================

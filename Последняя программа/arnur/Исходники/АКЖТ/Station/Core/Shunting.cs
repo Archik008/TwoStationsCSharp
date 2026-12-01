@@ -106,6 +106,7 @@ public static class Shunting
         sim.Exited += OnExited;
         il.Ticked += Tick;
         il.ExtraCheck = FenceCheck;   // [ДОБАВЛЕНО 27.11.2026]
+        Driver.Init(interlocking, trains);   // [ДОБАВЛЕНО 01.12.2026] машинист: ручное управление локомотивами
     }
 
     // =================================================================
@@ -326,7 +327,8 @@ public static class Shunting
     static Dir Opp(Dir d) => d == Dir.Right ? Dir.Left : Dir.Right;
 
     /// <summary>Стоит (остановлен по радиосвязи или ждёт), а не едет.</summary>
-    public static bool Standing(VirtualTrain t) => t.StopOrder || t.Waiting.Length > 0;
+    // [ИЗМЕНЕНО 01.12.2026] и ручной локомотив без хода (машинист нажал «Стоп» / ещё не поехал) — стоит
+    public static bool Standing(VirtualTrain t) => t.StopOrder || t.Waiting.Length > 0 || (sim?.IsManual(t) == true && !t.Drive);
 
     /// <summary>Подсказка «Прицепиться»: маневровый локомотив стоит вплотную к отцепленным вагонам.</summary>
     /// <summary>[ДОБАВЛЕНО 30.11.2026] Локомотив: маневровый или поездной с категорией «локомотив» (на перегон локомотив
@@ -483,6 +485,37 @@ public static class Shunting
         Training.Note($"Поставлен вагон {w.Number} ({KindTitle(kind)}) на {at.Label}");
         il.ComputeAspects();
         il.NotifyChanged();
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Машинист: добавить вагон к локомотиву (в конец состава, с той стороны, где вагоны).</summary>
+    public static string AddWagonToLoco(VirtualTrain loco, bool passenger)
+    {
+        if (!TrainSim.Drivable(loco)) return "это не локомотив";   // [ИЗМЕНЕНО 01.12.2026] и поезд, поставленный ДСП
+        if (!Standing(loco)) return "состав движется — сначала «Стоп»";
+        var w = NewWagon(passenger ? PassengerKind : Kinds[rnd.Next(Kinds.Length)].code, "");
+        loco.Consist.Add(w);
+        loco.Wagons = loco.Consist.Count;
+        il.Say($"К локомотиву №{loco.Number} добавлен {(passenger ? "пассажирский" : "грузовой")} вагон {w.Number} (вагонов: {loco.Consist.Count})", LogKind.Train);
+        Training.Note($"Машинист: к №{loco.Number} добавлен вагон {w.Number} ({KindTitle(w.Kind)})");
+        Changed?.Invoke();
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Машинист: убрать вагон из состава локомотива (index &lt; 0 — последний).</summary>
+    public static string RemoveWagonFromLoco(VirtualTrain loco, int index)
+    {
+        if (!TrainSim.Drivable(loco)) return "это не локомотив";   // [ИЗМЕНЕНО 01.12.2026] и поезд, поставленный ДСП
+        if (loco.Consist.Count == 0) return "у локомотива нет вагонов";
+        if (!Standing(loco)) return "состав движется — сначала «Стоп»";
+        if (index < 0 || index >= loco.Consist.Count) index = loco.Consist.Count - 1;
+        var w = loco.Consist[index];
+        loco.Consist.RemoveAt(index);
+        loco.Wagons = loco.Consist.Count;
+        if (loco.Consist.Count == 0) loco.WagonsAhead = false;
+        il.Say($"У локомотива №{loco.Number} убран вагон {w.Number} (вагонов: {loco.Consist.Count})", LogKind.Train);
+        Training.Note($"Машинист: у №{loco.Number} убран вагон {w.Number}");
         Changed?.Invoke();
         return null;
     }

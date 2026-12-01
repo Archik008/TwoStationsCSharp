@@ -87,6 +87,14 @@ public class VirtualTrain
     public Dir LeftDir;
     /// <summary>[ДОБАВЛЕНО 27.11.2026] Состав ограждён (осмотр, Core/Shunting.cs): не трогается, маршрут на его участок не задаётся.</summary>
     public bool Fenced;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление (машинист, Core/Driver.cs): кто ведёт (имя программы «Машинист»
+    /// на сервере, пусто — никто), едет ли (до «Стоп» или препятствия), куда смотрит кабина («вперёд» — туда).</summary>
+    public string Driver = "";
+    public bool Drive;
+    public Dir Cab;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
+    /// режиме его, как и локомотив, ведёт машинист.</summary>
+    public bool Placed;
 }
 
 /// <summary>[ДОБАВЛЕНО 23.10.2026, этап 7] Вагон: номер (первая цифра — род), гружёный / порожний, куда (ПНП станции или транзит).</summary>
@@ -116,6 +124,13 @@ public class TrainSim
     public double StepSeconds = 2.0;
     /// <summary>Длина поезда в участках.</summary>
     public int Length = 2;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручной режим (задаёт ДНЦ для всех станций или «Параметры»): локомотивы ведёт машинист —
+    /// сами не трогаются, светофоры не проверяют, могут уйти на перегон и к соседу. Поезда — как раньше, по сигналам.</summary>
+    public bool ManualLocos;
+    public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Кого может вести машинист: локомотив (маневровый, категория «локомотив») или поезд,
+    /// поставленный ДСП вручную (Placed). Поезда по расписанию — нет.</summary>
+    public static bool Drivable(VirtualTrain t) => t != null && !t.NoLoco && (t.Shunting || t.Category == "локомотив" || t.Placed);
     /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] Подсекции: сколько единиц (локомотив, вагон) помещается на участке —
     /// по его длине на схеме (SectionSlots, задаёт ModelHost через Ui/ShuntUi.SlotsByGeometry). Вагон не занимает участок
     /// целиком: к нему на тот же участок может заехать маневровый (например, в тупике), если хватает длины.
@@ -184,7 +199,7 @@ public class TrainSim
             il.Say($"Нельзя поставить поезд: участок {at.Label} занят", LogKind.Refuse);
             return null;
         }
-        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting };
+        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed
         // чётные номера — чётное направление (→), нечётные — нечётное (←), как на ЖД
         t.Cells.Add(at);
         at.TrainCount++;
@@ -315,6 +330,23 @@ public class TrainSim
                 Wait(t, $"стоит на {t.Head?.Label}: состав ограждён (осмотр) — снимите ограждение");
                 continue;
             }
+            if (IsManual(t) && !t.Leaving)   // [ДОБАВЛЕНО 01.12.2026] ручное управление: едет только по команде машиниста
+            {
+                if (!t.Drive || t.StopOrder)
+                {
+                    t.Timer = 0;
+                    Wait(t, t.StopOrder ? $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи"
+                                        : $"стоит на {t.Head?.Label}: ручное управление — ждёт машиниста");
+                    continue;
+                }
+                t.Timer += dt;
+                if (t.Timer + 1e-6 < StepSeconds) continue;
+                t.Timer = 0;
+                var before = t.Head;
+                Advance(t);
+                if (!t.Leaving && t.Head == before) t.Drive = false;   // препятствие — встал; машинисту снова «Вперёд» / «Назад»
+                continue;
+            }
             if (t.StopOrder && !t.Leaving)   // [ДОБАВЛЕНО 23.10.2026, этап 4] «Остановка» по радиосвязи
             {
                 t.Timer = 0;
@@ -369,7 +401,7 @@ public class TrainSim
             return;
         }
 
-        if (step.Signal != null && step.Signal.Dir == t.Dir)
+        if (step.Signal != null && step.Signal.Dir == t.Dir && !IsManual(t))   // [ИЗМЕНЕНО 01.12.2026] ручной — без светофоров
         {
             var why = SignalStop(t, step);
             if (why != null && step.Signal.Kind != SignalKind.Neighbor && Permit?.Invoke(t, step) == true) why = null;   // [ДОБАВЛЕНО 23.10.2026, этап 4] приказ, бланк
@@ -399,7 +431,7 @@ public class TrainSim
             return;
         }
 
-        if (step.Exit && t.Shunting)
+        if (step.Exit && t.Shunting && !IsManual(t))   // [ИЗМЕНЕНО 01.12.2026] ручной локомотив уходит и к соседу
         {
             Wait(t, $"стоит на {head.Label}: маневровый состав не уходит со станции ({step.ExitName})");
             return;

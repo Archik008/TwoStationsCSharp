@@ -47,6 +47,10 @@ public class DncForm : Form
     readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
     readonly ToolTip tips = new();
     ControlView control;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Окно — у программы «Машинист» (тот же код): только смотреть, без пульта и режимов;
+    /// в левую панель — панель машиниста (ExtraSide).</summary>
+    public static bool DriverMode;
+    public static Func<Control> ExtraSide;
 
     record SchemeEntry(string Station, string Scheme, string Text)
     {
@@ -55,7 +59,7 @@ public class DncForm : Form
 
     public DncForm()
     {
-        Text = "ДНЦ — схемы станций";
+        Text = DriverMode ? "Машинист — схемы станций" : "ДНЦ — схемы станций";   // [ИЗМЕНЕНО 01.12.2026] + «Машинист»
         Font = F;
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         MinimumSize = new Size(Math.Min(800, wa.Width), Math.Min(500, wa.Height));
@@ -145,6 +149,7 @@ public class DncForm : Form
         srv.Controls.Add(bConnect);
         flow.Controls.Add(srv);
         flow.Controls.Add(lblStatus);
+        if (DriverMode && ExtraSide?.Invoke() is { } extra) flow.Controls.Add(extra);   // [ДОБАВЛЕНО 01.12.2026] панель машиниста
 
         flow.Controls.Add(Title("Схемы станций на связи"));
         lstSchemes.Width = 262;
@@ -192,7 +197,7 @@ public class DncForm : Form
         bArea.Click += (_, _) => OpenArea();
         tips.SetToolTip(bArea, "Забрать управление у всех станций в ленте: маршруты на любой станции, сквозные маршруты " +
                                "между станциями (светофор отправления на одной, путь приёма на другой), смена направления перегонов");
-        flow.Controls.Add(bArea);
+        if (!DriverMode) flow.Controls.Add(bArea);   // [ИЗМЕНЕНО 01.12.2026] у машиниста управления пультами нет
         lblZoom.Text = $"{Settings.Zoom * 100:0}%";
         flow.Controls.Add(new Label
         {
@@ -201,6 +206,8 @@ public class DncForm : Form
         });
 
         // [ДОБАВЛЕНО 18.11.2026] режим интерфейса — один у всех станций
+        if (!DriverMode)   // [ИЗМЕНЕНО 01.12.2026] режимы задаёт ДНЦ, не машинист
+        {
         flow.Controls.Add(Title("Режим станций"));
         var rbWork = new RadioButton { Text = "Медеуский (рабочий)", AutoSize = true, Checked = Settings.Mode is not ("Classic" or "Training"), Margin = new Padding(3, 2, 3, 0) };
         var rbClassic = new RadioButton { Text = "Павлодарский", AutoSize = true, Checked = Settings.Mode == "Classic", Margin = new Padding(3, 2, 3, 0) };
@@ -215,6 +222,19 @@ public class DncForm : Form
         flow.Controls.Add(rbWork);
         flow.Controls.Add(rbClassic);
         flow.Controls.Add(rbTraining);
+        // [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами — машинист (программа «Машинист»), у всех станций сразу
+        flow.Controls.Add(Title("Управление локомотивами"));
+        var rbAuto = new RadioButton { Text = "По сигналам", AutoSize = true, Checked = !Settings.Manual, Margin = new Padding(3, 2, 3, 0) };
+        var rbManual = new RadioButton { Text = "Ручное — ведёт машинист", AutoSize = true, Checked = Settings.Manual, Margin = new Padding(3, 2, 3, 0) };
+        rbAuto.CheckedChanged += (_, _) => { if (rbAuto.Checked) Net.SetManualAll(false); };
+        rbManual.CheckedChanged += (_, _) => { if (rbManual.Checked) Net.SetManualAll(true); };
+        tips.SetToolTip(rbAuto, "Локомотивы едут по показаниям светофоров, как обычно — у всех станций");
+        tips.SetToolTip(rbManual, "Локомотивы ведут машинисты в программе «Машинист»: светофоры на них не действуют — у всех станций");
+        var gDrive = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        gDrive.Controls.Add(rbAuto);
+        gDrive.Controls.Add(rbManual);
+        flow.Controls.Add(gDrive);
+        }
         flow.Controls.Add(Title("Журнал"));
 
         side.Controls.Add(lstLog);
@@ -320,7 +340,7 @@ public class DncForm : Form
     void AddTile(string station, string scheme, bool save)
     {
         var t = new SchemeTile(station, scheme);
-        t.ControlClicked += x => { if (x.Controlled) CloseControl(); else OpenControl(x); };
+        t.ControlClicked += x => { if (DriverMode) return; if (x.Controlled) CloseControl(); else OpenControl(x); };   // [ИЗМЕНЕНО 01.12.2026] машинист не управляет
         t.Intercept = (x, act, dx, dy, btn) => control?.OnTileInput(x, act, dx, dy, btn) ?? false;
         t.CloseClicked += x =>
         {
