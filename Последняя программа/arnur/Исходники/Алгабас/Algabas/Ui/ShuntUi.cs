@@ -227,6 +227,13 @@ public static class ShuntUi
             put.DropDownItems.Add("пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(at, true));
             m.Items.Add(put);
         }
+        // [ДОБАВЛЕНО 02.12.2026] ручное управление: прицепку и отцепку вагонов делает только машинист (программа «Машинист»)
+        if (ByDriver)
+        {
+            if (Shunting.CanCouple(t) || Shunting.CanAttach(t) || Shunting.CanUncouple(t))
+                m.Items.Add(new ToolStripMenuItem("Прицепка и отцепка вагонов — у машиниста (ручное управление)") { Enabled = false });
+            return;
+        }
         if (Shunting.CanCouple(t)) m.Items.Add("Прицепиться к вагонам", null, (_, _) => Couple(t, owner));
         if (Shunting.CanAttach(t))   // [ДОБАВЛЕНО 26.11.2026, вторая правка]
             m.Items.Add($"Прицепить вагоны к поезду №{Shunting.TrainNear(t).Number}", null, (_, _) => Attach(t, owner));
@@ -237,6 +244,11 @@ public static class ShuntUi
             m.Items.Add(un);
         }
     }
+
+    /// <summary>[ДОБАВЛЕНО 02.12.2026] Ручное управление включено (ДНЦ или «Параметры»): прицепка и отцепка вагонов —
+    /// только у машиниста, у ДСП их нет (меню, подсказки на схеме, «Сцеп» / «Расцеп» в маневровых работах).</summary>
+    public static bool ByDriver => StationApp.Core.Driver.Manual;
+    public const string ByDriverWhy = "прицепку и отцепку вагонов выполняет машинист (ручное управление)";
 
     static void Couple(VirtualTrain t, Control owner)
     {
@@ -295,6 +307,7 @@ public static class ShuntUi
     /// (подал вагоны вплотную к поезду), «Отцепиться…» (стоит с вагонами).</summary>
     public static void DrawHints(Graphics g, VirtualTrain t, RectangleF label, Font font, List<Hint> into)
     {
+        if (ByDriver) return;   // [ДОБАВЛЕНО 02.12.2026] прицепка / отцепка — у машиниста
         float x = label.Right + 4;
         foreach (var kind in new[] { HintKind.Couple, HintKind.ToTrain, HintKind.Uncouple })
         {
@@ -353,6 +366,7 @@ public static class ShuntUi
     /// <summary>Клик по подсказке: прицепиться / прицепить к поезду сразу; отцепиться — меню выбора вагона у мыши.</summary>
     public static void HintClick(Hint h, Control owner, Point at)
     {
+        if (ByDriver) return;   // [ДОБАВЛЕНО 02.12.2026] подсказка осталась с прошлой перерисовки
         if (h.Kind == HintKind.Couple) { Couple(h.Train, owner); return; }
         if (h.Kind == HintKind.ToTrain) { Attach(h.Train, owner); return; }
         var m = new ContextMenuStrip();
@@ -434,14 +448,16 @@ class ShuntForm : Form
             if (!t.NoLoco)
             {
                 Add(bar, "Осмотр", () => { Shunting.Inspect(train); return Ok("Состав предъявлен к осмотру — ждите сообщения осмотрщика (ПТО)"); });
+                if (!ShuntUi.ByDriver)   // [ИЗМЕНЕНО 02.12.2026] в ручном управлении «Расцеп» и «Сцеп» — у машиниста
                 Add(bar, "Расцеп (от выбранного)", () =>
                 {
+                    if (ShuntUi.ByDriver) return ShuntUi.ByDriverWhy;
                     int i = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : -1;
                     if (i >= 0 && MessageBox.Show(this, $"Отцепить вагоны с {i + 1}-го по {train.Consist.Count}-й ({train.Consist.Count - i} ваг.)? Они останутся на {train.Cells[^1].Label}.",
                                                   Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return "";
                     return Shunting.Uncouple(train, i);
                 });
-                Add(bar, "Сцеп", () => Shunting.Couple(train));
+                if (!ShuntUi.ByDriver) Add(bar, "Сцеп", () => ShuntUi.ByDriver ? ShuntUi.ByDriverWhy : Shunting.Couple(train));
                 Add(bar, "Формирование…", () =>
                 {
                     using (var f = new TrainInfoForm(train)) if (f.ShowDialog(this) != DialogResult.OK) return "";
