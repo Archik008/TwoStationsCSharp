@@ -28,6 +28,10 @@ public class SchemeTile : Panel
     long requestedAt, nextAt;
     /// <summary>Что отвела лента: масштаб (пикселей на единицу чертежа) и кусок чертежа по X.</summary>
     float k, x0, x1;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Масштаб и кусок чертежа x0..x1 — «Машинист» прокручивает ленту за локомотивом.</summary>
+    public float K => k;
+    public float X0 => x0;
+    public float X1 => x1;
     Point dragFrom;
 
     public event Action<SchemeTile> ControlClicked, CloseClicked;

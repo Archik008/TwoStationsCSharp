@@ -23,12 +23,16 @@ namespace StationApp.Core;
 //                        d_add {train, wagon: freight | passenger, tag}, d_remove {train, index, tag}
 //                        ([ИЗМЕНЕНО 02.12.2026] было kind: freight | passenger — совпадало с полем kind команды)
 //                        d_shunt {train, shunting, tag}  [ДОБАВЛЕНО 03.12.2026] режим: маневровый / поездной (на стоянке)
+//                                                         [ДОБАВЛЕНО 03.12.2026, седьмая правка] отказ: тип выбирает ДСП (ПКМ по поезду)
 //                        d_speed {train, kmh, tag}       [ДОБАВЛЕНО 03.12.2026] скорость ползунка, 5…80 км/ч
 //                                                         [ИЗМЕНЕНО 03.12.2026, четвёртая правка] 0…80: 0 — стоит (DriveKmh = −1)
+//                                                         [ИЗМЕНЕНО 03.12.2026, шестая правка] поездной (ТЭ33А) — до 120
 //                        → s_result {tag, ok, reason}
 //  [ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (АЛС) в списке: als — g зелёный, y жёлтый, ry красный с жёлтым,
 //  r красный, w белый; sig, asp — светофор впереди и его показание (Правила сигнализации п. 2.24, РУ-30-80).
 //  При уходе к соседу машинист, ход и кабина едут в паспорте поезда (Core/Radio.cs) — ведёт дальше там.
+//  [ДОБАВЛЕНО 03.12.2026, седьмая правка] В списке scheme, x — где голова локомотива на чертеже (схема, X в единицах чертежа; −1 — не нашли):
+//  «Машинист» прокручивает ленту схем за локомотивом. Где участок — говорит интерфейс станции (Locate, Ui/TrainingUi.cs).
 // =====================================================================
 
 public static class Driver
@@ -47,6 +51,13 @@ public static class Driver
     }
 
     public static bool Manual => sim?.ManualLocos == true;
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Где участок на чертеже: схема (название — как в s_info) и X его середины (единицы чертежа);
+    /// null — не нарисован. Задаёт интерфейс станции (Ui/TrainingUi.cs).</summary>
+    public static Func<TrackSection, (string scheme, float x)?> Locate;
+
+    static (string scheme, float x) Where(VirtualTrain t) =>
+        t.Head != null && Locate?.Invoke(t.Head) is { } w ? w : ("", -1f);
 
     /// <summary>Включить / выключить ручной режим (by — кто: ДНЦ, «Параметры»).</summary>
     public static void SetManual(bool on, string by)
@@ -114,6 +125,7 @@ public static class Driver
             cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
             als = Als(t, out var sig), sig = sig?.Label ?? "", asp = sig == null ? "" : AspectInfo.Short(sig.Aspect),   // [ДОБАВЛЕНО 03.12.2026]
             kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана, −1 — ползунок на 0)
+            scheme = Where(t).scheme, x = Where(t).x,   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] где на чертеже — лента «Машиниста» едет за локомотивом
             // поезд, поставленный ДСП: прицепить вагоны рядом / отцепить — когда стоит (Shunting.Couple / Uncouple сами проверят)
             couple = Shunting.IsLoco(t) ? Shunting.CanCouple(t) || Shunting.CanAttach(t) : Shunting.Standing(t),
             uncouple = Shunting.IsLoco(t) ? Shunting.CanUncouple(t) : t.Consist.Count > 0 && Shunting.Standing(t),
@@ -193,17 +205,15 @@ public static class Driver
                 break;
             case "d_shunt":   // [ДОБАВЛЕНО 03.12.2026] режим маневровый / поездной — машинист, на стоянке
             {
-                bool on = Bool(d, "shunting");
-                if (t.Shunting == on) break;
-                if (t.Drive) return "режим меняют на стоянке — сначала «Стоп»";
-                // локомотив, не поставленный ДСП, в поездном режиме остаётся у машиниста (TrainSim.Drivable)
-                if (!on && t.Category != "локомотив") t.Placed = true;
-                sim.SetShunting(t, on);
-                break;
+                // [ДОБАВЛЕНО 03.12.2026, седьмая правка] тип локомотива (маневровый CKD6E / поездной ТЭ33А) выбирает ДСП — ПКМ по поезду на схеме
+                // станции (TrainSim.SetShunting). Было: машинист переключал сам, на стоянке.
+                if (t.Shunting == Bool(d, "shunting")) break;
+                return "тип локомотива (маневровый / поездной) выбирает ДСП";
             }
             case "d_speed":   // [ДОБАВЛЕНО 03.12.2026] скорость — ползунок машиниста
                 // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] до 0 (было — от 5): 0 — локомотив стоит (−1, см. TrainSim)
-                t.DriveKmh = Int(d, "kmh") <= 0 ? -1 : Math.Clamp(Int(d, "kmh"), 5, 80);
+                // [ИЗМЕНЕНО 03.12.2026, шестая правка] предел — по типу локомотива: маневровый 80, поездной 120 (было 80)
+                t.DriveKmh = Int(d, "kmh") <= 0 ? -1 : Math.Clamp(Int(d, "kmh"), 5, TrainSim.MaxKmh(t));
                 break;
             case "d_remove":
                 err = Shunting.RemoveWagonFromLoco(t, d.TryGetProperty("index", out var ie) && ie.TryGetInt32(out var iv) ? iv : -1);

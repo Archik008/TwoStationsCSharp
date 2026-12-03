@@ -8,6 +8,9 @@ namespace DriverApp;
 //  (Инструкция по сигнализации, п. 2.24). Какой огонь горит, решает станция (Core/Driver.cs, поле als списка
 //  локомотивов): g — зелёный, y — жёлтый, ry — красный с жёлтым, r — красный, w — белый; пусто — выключен
 //  (локомотив не выбран, нет связи). Размер любой: всё рисуется от размера элемента.
+//  [ИЗМЕНЕНО 03.12.2026, шестая правка] Вместо «светофора АЛС» — блок индикации КЛУБ-У (комплексное локомотивное
+//  устройство безопасности унифицированное: АЛСН / АЛС-ЕН и скоростемер; на локомотивах АО «НК «ҚТЖ»): сверху на
+//  корпусе — надпись «КЛУБ-У», под ней — те же пять огней локомотивной сигнализации.
 // =====================================================================
 
 public class AlsLight : Control
@@ -22,7 +25,7 @@ public class AlsLight : Control
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
         BackColor = Color.Transparent;
-        Size = new Size(34, 140);
+        Size = new Size(40, 156);   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было 34 × 140 — место под «КЛУБ-У»
         Margin = new Padding(3, 4, 6, 4);
     }
 
@@ -46,11 +49,20 @@ public class AlsLight : Control
             using var edge = new Pen(Color.FromArgb(90, 95, 105), Math.Max(1f, w * 0.04f));
             g.DrawPath(edge, body);
         }
-        float cell = h / Order.Length;
+        // [ДОБАВЛЕНО 03.12.2026, шестая правка] надпись блока «КЛУБ-У» — сверху на корпусе
+        float head = h * 0.10f;
+        using (var tf = new Font("Segoe UI", Math.Max(6f, Math.Min(head * 0.55f, w * 0.20f)), FontStyle.Bold, GraphicsUnit.Pixel))
+        using (var tb = new SolidBrush(Color.FromArgb(210, 215, 225)))
+        {
+            const string title = "КЛУБ-У";
+            var ts = g.MeasureString(title, tf);
+            g.DrawString(title, tf, tb, (w - ts.Width) / 2, (head - ts.Height) / 2 + h * 0.01f);
+        }
+        float cell = (h - head) / Order.Length;
         float d = Math.Min(w * 0.72f, cell * 0.78f);
         for (int i = 0; i < Order.Length; i++)
         {
-            var c = new RectangleF((w - d) / 2, cell * i + (cell - d) / 2, d, d);
+            var c = new RectangleF((w - d) / 2, head + cell * i + (cell - d) / 2, d, d);
             bool on = Order[i] == code;
             // козырёк — тёмное кольцо вокруг линзы
             using (var ring = new SolidBrush(Color.FromArgb(12, 12, 14)))

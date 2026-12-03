@@ -14,7 +14,7 @@ public class SpeedGauge : Control
 {
     float speed;
     string caption = "";
-    public float Max = 80;
+    public float Max = 80;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] меняет панель: маневровый 80, поездной 120 (MaxOf)
 
     public SpeedGauge()
     {

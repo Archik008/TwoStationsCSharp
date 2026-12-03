@@ -146,7 +146,11 @@ public class TrainSim
     public bool ManualLocos;
     public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — StepSeconds).</summary>
-    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? StepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, 80) : StepSeconds;
+    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? StepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : StepSeconds;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, шестая правка] Предельная скорость локомотива машиниста по типу: маневровый —
+    /// тепловоз CKD6E, до 80 км/ч; поездной — ТЭ33А, до 120 км/ч.</summary>
+    public static int MaxKmh(VirtualTrain t) => t.Shunting ? 80 : 120;
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Кого может вести машинист: локомотив (маневровый, категория «локомотив») или поезд,
     /// поставленный ДСП вручную (Placed). Поезда по расписанию — нет.</summary>
     public static bool Drivable(VirtualTrain t) => t != null && !t.NoLoco && (t.Shunting || t.Category == "локомотив" || t.Placed);
@@ -308,6 +312,11 @@ public class TrainSim
         if (t.Shunting == shunting) return;
         t.Shunting = shunting;
         t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";   // [ИЗМЕНЕНО 30.11.2026] как в Reverse
+        // [ДОБАВЛЕНО 03.12.2026, седьмая правка] тип локомотива машиниста выбирает ДСП (ПКМ по поезду): локомотив, который ведёт машинист, в поездном
+        // остаётся у него (TrainSim.Drivable), скорость — не выше предела типа (маневровый CKD6E — 80 км/ч).
+        // Было — в команде машиниста d_shunt (Core/Driver.cs), теперь машинист тип не меняет.
+        if (!shunting && ManualLocos && t.Driver.Length > 0) t.Placed = true;
+        if (t.DriveKmh > MaxKmh(t)) t.DriveKmh = MaxKmh(t);
         il.Say($"Поезд №{t.Number}: режим — {t.ModeText}", LogKind.Train);
         il.NotifyChanged();
     }

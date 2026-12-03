@@ -282,6 +282,7 @@ static class TrainingInput
         Training.InjectInput = Inject;
         Training.AdminInfo = AdminInfo;        // [ДОБАВЛЕНО 18.11.2026] программа «ДНЦ»
         Training.RenderScheme = RenderScheme;
+        Driver.Locate = LocateSection;         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] «Машинист»: лента едет за локомотивом
         Training.ClickUi = ClickUi;
         Training.AdminCommand = AdminCommand;
         Training.TakeOver = () =>
@@ -365,6 +366,17 @@ static class TrainingInput
     /// <summary>[ИЗМЕНЕНО 18.11.2026] Из реестра StationPane.All, а не по окну: у АКЖТ кнопка «Вид» убирает вторую панель
     /// из окна — раньше ДНЦ терял эту схему (плитка без данных, картинка сплющивалась).</summary>
     static List<StationPane> Panes() => StationPane.All.Where(p => !p.IsDisposed).ToList();
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Где участок на чертеже: первая схема, где он нарисован, и X середины его кусков.</summary>
+    static (string scheme, float x)? LocateSection(TrackSection s)
+    {
+        foreach (var pane in Panes())
+        {
+            var pts = pane.SchemeView.Geo.Pieces.Where(pc => pc.SectionId == s.Id && pc.Pts.Length > 0).SelectMany(pc => pc.Pts).ToList();
+            if (pts.Count > 0) return (pane.SchemeView.Title, (pts.Min(p => p.X) + pts.Max(p => p.X)) / 2);
+        }
+        return null;
+    }
 
     static bool OnScreen(StationPane p) => p.Visible && p.FindForm() != null;
 

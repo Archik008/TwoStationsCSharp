@@ -11,6 +11,8 @@ namespace DriverApp;
 //  экране. Размер любой: всё рисуется от размера элемента.
 //  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] От 0 (было — от 5): 0 — локомотив стоит, хотя ход включён (Инструкция по
 //  сигнализации п. 2.24, 2.25 остановку не запрещает: «движение с готовностью остановиться»).
+//  [ИЗМЕНЕНО 03.12.2026, шестая правка] Предел шкалы — по типу локомотива (Max): маневровый CKD6E — 80 км/ч,
+//  поездной ТЭ33А — 120 км/ч. Было — всегда 80.
 //  [ДОБАВЛЕНО 03.12.2026, третья правка] С пультом скорость задаёт ручка POT2, а ползунок — ПРЕДЕЛ: Actual — скорость
 //  с ручки (не выше предела). Тогда крупно — скорость с ручки, дорожка закрашена до неё, ручка ползунка (с подписью
 //  «предел») — сам предел, его по-прежнему двигают мышью.
@@ -18,7 +20,23 @@ namespace DriverApp;
 
 public class SpeedSlider : Control
 {
-    public const int Min = 0, Max = 80, Step = 5;   // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Min было 5
+    public const int Min = 0, Step = 5;   // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Min было 5
+    int max = 80;
+
+    /// <summary>[ИЗМЕНЕНО 03.12.2026, шестая правка] Конец шкалы, км/ч — предельная скорость локомотива (80 / 120);
+    /// было — постоянная 80. Значение больше нового предела опускается до него.</summary>
+    public int Max
+    {
+        get => max;
+        set
+        {
+            value = Math.Max(Step, value);
+            if (value == max) return;
+            max = value;
+            this.value = Snap(this.value);
+            Invalidate();
+        }
+    }
     int value = 40;
     bool drag;
     int actual = -1;
@@ -52,7 +70,7 @@ public class SpeedSlider : Control
     /// <summary>Пока тянут — значение со станции не подставляется.</summary>
     public bool Dragging => drag;
 
-    static int Snap(int v) => Math.Clamp((int)Math.Round(v / (double)Step) * Step, Min, Max);
+    int Snap(int v) => Math.Clamp((int)Math.Round(v / (double)Step) * Step, Min, Max);
 
     // шкала: слева — подпись значения, справа — дорожка
     RectangleF Track
@@ -148,7 +166,7 @@ public class SpeedSlider : Control
         using (var tick = new Pen(Color.FromArgb(120, 125, 135), Math.Max(1f, h * 0.03f)))
         using (var lab = new Font("Segoe UI", Math.Max(6f, h * 0.17f), GraphicsUnit.Pixel))
         using (var lb = new SolidBrush(Color.FromArgb(110, 115, 125)))
-            for (int v = 20; v <= Max; v += 20)
+            for (int v = Max > 80 ? 40 : 20; v <= Max; v += Max > 80 ? 40 : 20)   // [ИЗМЕНЕНО 03.12.2026, шестая правка] до 120 — через 40
             {
                 float tx = XOf(v);
                 g.DrawLine(tick, tx, tr.Bottom + h * 0.05f, tx, tr.Bottom + h * 0.13f);

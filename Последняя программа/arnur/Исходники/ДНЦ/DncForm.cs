@@ -610,6 +610,20 @@ public class DncForm : Form
     }
 
     /// <summary>Прокрутить ленту так, чтобы плитка была посередине окна.</summary>
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] «Машинист»: прокрутить ленту так, чтобы точка x чертежа схемы scheme станции stationId была на виду
+    /// (сдвигаем, только когда она ушла за среднюю половину окна — лента не дёргается на каждом участке).</summary>
+    public void FollowTrain(string stationId, string scheme, float x)
+    {
+        if (!strip.Visible || control != null || x < 0) return;
+        var tiles = Tiles.Where(t => t.StationId == stationId && t.SchemeName == scheme && t.K > 0).ToList();
+        var tile = tiles.FirstOrDefault(t => x >= t.X0 && x <= t.X1) ?? tiles.FirstOrDefault();
+        if (tile == null) return;
+        int abs = tile.Left - strip.AutoScrollPosition.X + (int)((Math.Clamp(x, tile.X0, tile.X1) - tile.X0) * tile.K);
+        int view = -strip.AutoScrollPosition.X, w = strip.ClientSize.Width;
+        if (abs > view + w / 4 && abs < view + w * 3 / 4) return;
+        strip.AutoScrollPosition = new Point(Math.Max(0, abs - w / 2), 0);
+    }
+
     void ScrollTo(SchemeTile t)
     {
         int abs = t.Left - strip.AutoScrollPosition.X;

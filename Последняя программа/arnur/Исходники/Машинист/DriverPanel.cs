@@ -20,7 +20,7 @@ namespace DriverApp;
 //  расчётная скорость: только показывает, на движение не влияет.
 //  [ИЗМЕНЕНО 03.12.2026] Кабина — только нужное машинисту: слева — локомотив, режим «Маневровый / Поездной»,
 //  «Назад / Стоп / Вперёд», прицепка, отцепка, ответ станции; посередине — спидометр; справа вверху — локомотивный
-//  светофор (AlsLight, показание присылает станция). Список локомотивов, «Взять / Отпустить», вагоны и пульт —
+//  светофор (AlsLight, показание присылает станция). [ИЗМЕНЕНО 03.12.2026, шестая правка] — блок КЛУБ-У. Список локомотивов, «Взять / Отпустить», вагоны и пульт —
 //  на мониторе схем (в левой панели окна).
 //  [ИЗМЕНЕНО 03.12.2026, вторая правка] Ползунок скорости (SpeedSlider) — под спидометром, рядом с «Вперёд»: задаёт
 //  скорость локомотива (станция двигает его быстрее / медленнее). Кабина — по удобству: сверху слева — какой
@@ -31,6 +31,13 @@ namespace DriverApp;
 //  пульта ползунок — сама скорость, как раньше.
 //  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Скорость — от 0 (было от 5): 0 — локомотив стоит, ход не сбрасывается
 //  (станция: DriveKmh = −1 → в списке kmh = −1, здесь — 0, LocoKmh).
+//  [ИЗМЕНЕНО 03.12.2026, шестая правка] «Режим» → «Тип локомотива»: маневровый — тепловоз CKD6E, до 80 км/ч, поездной —
+//  ТЭ33А, до 120 км/ч (подпись под переключателем, lblType). Шкала ползунка и спидометра — до предела типа (MaxOf);
+//  локомотивный светофор — блок КЛУБ-У (AlsLight).
+//  [ДОБАВЛЕНО 03.12.2026, седьмая правка] Тип локомотива выбирает ДСП (ПКМ по поезду на схеме станции): у машиниста — только надпись
+//  (lblType: «Поездной ТЭ33А — до 120 км/ч»), было — переключатель «Маневровый / Поездной». Кнопок вагонов
+//  («+ грузовой», «+ пассажирский», «− вагон») нет — и на кнопках пульта тоже. Лента схем едет за выбранным
+//  локомотивом, когда он переходит на другой участок (Follow → DncForm.FollowTrain).
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
@@ -39,7 +46,8 @@ public class DriverPanel : FlowLayoutPanel
     record Loco(string Station, int N, string Sec, string Cat, bool Sh, string Dir, string Cab, string Driver, bool Drive,
                 string Waiting, bool Couple, bool Uncouple, List<Wag> Consist, bool IsLoco = true, double Step = 2,
                 string Als = "", string Sig = "", string Asp = "",   // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
-                int Kmh = 0);                                        // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
+                int Kmh = 0,                                         // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
+                string Scheme = "", float X = -1);                   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] где на чертеже (лента едет за локомотивом)
 
     class StationLocos
     {
@@ -60,7 +68,7 @@ public class DriverPanel : FlowLayoutPanel
     readonly FlowLayoutPanel gHead = Group(), gList = Group(), gSpeed = Group(), gPult = Group();
     readonly SpeedGauge gauge = new();
     // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор, режим, вагоны (вагоны — не в кабине)
-    readonly FlowLayoutPanel gAls = Group(), gWag = Group();
+    readonly FlowLayoutPanel gAls = Group();   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было и gWag — вагоны (кнопки убраны)
     // [ДОБАВЛЕНО 03.12.2026, вторая правка] управление делится: gInfo — локомотив и режим, gDrive — ход, ползунок, прицепка
     readonly FlowLayoutPanel gInfo = Group(), gDrive = Group();
     FlowLayoutPanel moveRow;
@@ -69,8 +77,9 @@ public class DriverPanel : FlowLayoutPanel
     int sentKmh;
     long sentAt;
     readonly AlsLight als = new();
+    // [ДОБАВЛЕНО 03.12.2026, шестая правка] под «Тип локомотива»: серия и предельная скорость
+    readonly Label lblType = new() { AutoSize = true, Font = new Font("Segoe UI", 10f, FontStyle.Bold), ForeColor = Color.FromArgb(40, 110, 190), Margin = new Padding(3, 2, 3, 6) };
     readonly Label lblSig = new() { AutoSize = true, MaximumSize = new Size(210, 0), Margin = new Padding(3, 6, 3, 4) };
-    Button bShunt, bTrain;
     readonly System.Windows.Forms.Timer speedTimer = new() { Interval = 100 };
     float speed;
     string moveDir = "";
@@ -103,16 +112,16 @@ public class DriverPanel : FlowLayoutPanel
         gAls.FlowDirection = FlowDirection.LeftToRight;
         gAls.Controls.Add(als);
         gAls.Controls.Add(lblSig);
-        tips.SetToolTip(als, "Локомотивный светофор: зелёный, жёлтый, красный с жёлтым, красный, белый (сверху вниз).\n" +
-                             "Повторяет поездной светофор впереди; в маневровом режиме — белый");
+        // [ИЗМЕНЕНО 03.12.2026, шестая правка] локомотивный светофор — блок КЛУБ-У
+        tips.SetToolTip(als, "КЛУБ-У — локомотивная сигнализация: зелёный, жёлтый, красный с жёлтым, красный, белый (сверху вниз).\n" +
+                             "Повторяет поездной светофор впереди; у маневрового — белый");
         gInfo.Controls.Add(lblNo);   // [ДОБАВЛЕНО 03.12.2026, вторая правка] номер — крупно
         gInfo.Controls.Add(lblSel);
-        // [ДОБАВЛЕНО 03.12.2026] режим локомотива: маневровый / поездной (переключать — на стоянке)
-        bShunt = ModeBtn("Маневровый", true, "Маневровый режим: по маневровым светофорам (лунно-белый); локомотивный светофор — белый");
-        bTrain = ModeBtn("Поездной", false, "Поездной режим: по поездным светофорам; локомотивный светофор повторяет светофор впереди");
-        bShunt.Margin = new Padding(2, 2, 0, 2);   // две половины одного переключателя — вплотную
-        bTrain.Margin = new Padding(0, 2, 2, 2);
-        gInfo.Controls.Add(Row(new Label { Text = "Режим:", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, bShunt, bTrain));
+        // [ИЗМЕНЕНО 03.12.2026, шестая правка] тип локомотива; было «Режим:»
+        // [ДОБАВЛЕНО 03.12.2026, седьмая правка] только надпись: тип выбирает ДСП. Было — переключатель «Маневровый / Поездной» (ModeBtn)
+        gInfo.Controls.Add(new Label { Text = "Тип локомотива:", AutoSize = true, Margin = new Padding(3, 8, 3, 0) });
+        gInfo.Controls.Add(lblType);   // [ДОБАВЛЕНО 03.12.2026, шестая правка] CKD6E / ТЭ33А и предельная скорость
+        tips.SetToolTip(lblType, "Тип локомотива выбирает дежурный по станции (ДСП): ПКМ по поезду на схеме станции");
         var bBack = Btn("◀ Назад", "d_move", "Ехать назад (от кабины) до «Стоп» или препятствия", ("dir", "back"));
         var bStop = Btn("■ Стоп", "d_move", "Остановиться", ("dir", "stop"));
         var bFwd = Btn("Вперёд ▶", "d_move", "Ехать вперёд (куда смотрит кабина) до «Стоп» или препятствия", ("dir", "fwd"));
@@ -145,10 +154,7 @@ public class DriverPanel : FlowLayoutPanel
         needSel.Add(bUnc);
         gDrive.Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc));
         gDrive.Controls.Add(lblMsg);
-        // [ИЗМЕНЕНО 03.12.2026] вагоны — своей группой (не в кабине); «− вагон» был в строке с «Прицепить»
-        gWag.Controls.Add(Row(Btn("+ грузовой", "d_add", "Добавить грузовой вагон к локомотиву", ("wagon", "freight")),
-                         Btn("+ пассажирский", "d_add", "Добавить пассажирский вагон к локомотиву", ("wagon", "passenger")),
-                         Btn("− вагон", "d_remove", "Убрать последний вагон")));
+        // [ДОБАВЛЕНО 03.12.2026, седьмая правка] кнопки вагонов («+ грузовой», «+ пассажирский», «− вагон», группа gWag) убраны
         AddPultUi();   // [ДОБАВЛЕНО 02.12.2026]
         Controls.AddRange(SideOrder);
         speedTimer.Tick += (_, _) => TickSpeed();
@@ -170,18 +176,9 @@ public class DriverPanel : FlowLayoutPanel
     static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Части панели по порядку в левой панели окна (один монитор).</summary>
-    Control[] SideOrder => new Control[] { gHead, gList, gSpeed, gAls, gInfo, gDrive, gWag, gPult };
+    Control[] SideOrder => new Control[] { gHead, gList, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag
 
-    /// <summary>[ДОБАВЛЕНО 03.12.2026] Кнопка режима: нажата та, в каком режиме локомотив (ShowSel).</summary>
-    Button ModeBtn(string text, bool shunting, string tip)
-    {
-        var b = new Button { Text = text, AutoSize = true, Margin = new Padding(2), FlatStyle = FlatStyle.Flat, BackColor = SystemColors.Control };
-        b.FlatAppearance.BorderColor = Color.FromArgb(40, 110, 190);
-        b.Click += (_, _) => { if (Selected() is { } l && l.Sh != shunting) Send("d_shunt", ("shunting", shunting)); };
-        tips.SetToolTip(b, tip);
-        needSel.Add(b);
-        return b;
-    }
+    // [ДОБАВЛЕНО 03.12.2026, седьмая правка] ModeBtn (кнопки «Маневровый / Поездной») убран: тип выбирает ДСП
 
     // ---------------- кабина на втором мониторе  [ДОБАВЛЕНО 02.12.2026] ----------------
 
@@ -201,8 +198,8 @@ public class DriverPanel : FlowLayoutPanel
         ScaleUi(k);
         int gw = (int)Math.Min(midW, r.Height * CabView.TopPart / 0.52f - 40);   // спидометр — во всю колонку, по высоте строки
         gauge.Size = new Size(gw, (int)(gw * 0.46f));
-        int ah = (int)(r.Height * 0.42f);                                        // светофор — «не большой, не маленький»
-        als.Size = new Size((int)(ah * 0.27f), ah);
+        int ah = (int)(r.Height * 0.46f);                                        // КЛУБ-У — «не большой, не маленький»
+        als.Size = new Size((int)(ah * 0.27f), ah);   // [ИЗМЕНЕНО 03.12.2026, шестая правка] выше (0,42 → 0,46): надпись «КЛУБ-У»
         gAls.FlowDirection = FlowDirection.TopDown;
         int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
         lblSel.MaximumSize = new Size(leftW, 0);
@@ -340,7 +337,8 @@ public class DriverPanel : FlowLayoutPanel
                                 !x.TryGetProperty("loco", out _) || Bool(x, "loco"),
                                 x.TryGetProperty("step", out var st2) && st2.TryGetDouble(out var sv) && sv > 0 ? sv : 2,   // [ДОБАВЛЕНО 02.12.2026] с на участок
                                 Str(x, "als"), Str(x, "sig"), Str(x, "asp"),   // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
-                                Int(x, "kmh")));                               // [ДОБАВЛЕНО 03.12.2026] скорость ползунка
+                                Int(x, "kmh"),                                 // [ДОБАВЛЕНО 03.12.2026] скорость ползунка
+                                Str(x, "scheme"), x.TryGetProperty("x", out var xe) && xe.TryGetDouble(out var xv) ? (float)xv : -1));   // [ДОБАВЛЕНО 03.12.2026, седьмая правка]
                     data[from] = sl;
                     break;
                 }
@@ -396,6 +394,20 @@ public class DriverPanel : FlowLayoutPanel
         lblMode.ForeColor = on > 0 ? Color.DarkGreen : Color.DarkRed;
         ShowSel();
         SendMove(false);   // [ДОБАВЛЕНО 02.12.2026] ручка контроллера держит ход (например, после препятствия)
+        Follow();          // [ДОБАВЛЕНО 03.12.2026, седьмая правка]
+    }
+
+    string followed = "";
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Лента схем едет за выбранным локомотивом: перешёл на другой участок (или выбрали другой) —
+    /// прокрутить, если он ушёл к краю окна. Стоит — не трогаем: машинист может смотреть схему сам.</summary>
+    void Follow()
+    {
+        if (Selected() is not { X: >= 0 } l) return;
+        string key = $"{l.Station}|{l.N}|{l.Sec}";
+        if (key == followed) return;
+        followed = key;
+        (FindForm() as DncForm)?.FollowTrain(l.Station, l.Scheme, l.X);
     }
 
     void ShowSel()
@@ -436,14 +448,13 @@ public class DriverPanel : FlowLayoutPanel
         if (InCab)   // в кабине — коротко: только светофор впереди
             lblSig.Text = ahead.Length > 0 ? L.F("Впереди: {0}", ahead) : "";
         else
-            lblSig.Text = L.T("Локомотивный светофор") + (als.Code.Length > 0 ? ": " + L.T(light) : L.T(": выключен")) +
+            lblSig.Text = "КЛУБ-У" + (als.Code.Length > 0 ? ": " + L.T(light) : L.T(": выключен")) +   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было «Локомотивный светофор»
                           (ahead.Length > 0 ? "\n" + L.F("Впереди: {0}", ahead) : "");
-        foreach (var (b, sh) in new[] { (bShunt, true), (bTrain, false) })
-        {
-            bool cur = l != null && l.Sh == sh;
-            b.BackColor = cur ? Color.FromArgb(40, 110, 190) : SystemColors.Control;
-            b.ForeColor = cur ? Color.White : SystemColors.ControlText;
-        }
+        // [ДОБАВЛЕНО 03.12.2026, шестая правка] тип локомотива: серия, предельная скорость; шкалы — до неё
+        // [ДОБАВЛЕНО 03.12.2026, седьмая правка] и сам тип: «Поездной ТЭ33А — до 120 км/ч» (было «ТЭ33А — до 120 км/ч» под переключателем)
+        lblType.Text = l == null ? "" : L.F("{0} {1} — до {2} км/ч", L.T(l.Sh ? "Маневровый" : "Поездной"), l.Sh ? "CKD6E" : "ТЭ33А", MaxOf(l));
+        lblType.Visible = l != null;
+        if (l != null) { slider.Max = MaxOf(l); gauge.Max = MaxOf(l); }
     }
 
     void UncoupleMenu(Control at)
@@ -467,10 +478,11 @@ public class DriverPanel : FlowLayoutPanel
     /// <summary>Что можно поставить на кнопку пульта (файл «пульт.txt»: b1=couple …).</summary>
     static readonly Dictionary<string, string> Actions = new()
     {
-        ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон", ["add_freight"] = "+ грузовой",
-        ["add_passenger"] = "+ пассажирский", ["remove"] = "− вагон", ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
+        // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без add_freight, add_passenger, remove (вагоны машинист не добавляет; в «пульт.txt» они пропускаются)
+        ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон",
+        ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
     };
-    readonly string[] btnAction = { "couple", "uncouple", "add_freight", "remove", "take" };
+    readonly string[] btnAction = { "couple", "uncouple", "stop", "none", "take" };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было couple, uncouple, add_freight, remove, take
     // [ДОБАВЛЕНО 02.12.2026] рамки вокруг «Назад / Стоп / Вперёд»: какой режим сейчас задаёт ручка пульта
     Panel frBack, frStop, frFwd;
     static readonly Color FrameOn = Color.FromArgb(255, 170, 0), FrameHold = Color.FromArgb(255, 222, 150);
@@ -639,8 +651,9 @@ public class DriverPanel : FlowLayoutPanel
         ShowHandle(z);
         // [ДОБАВЛЕНО 03.12.2026, третья правка] POT2 — скорость 0…80 км/ч (шаг 5), не выше предела-ползунка
         double k = Math.Clamp(d.Pot2, 0, 1023) / 1023.0;
-        potKmh = Math.Clamp((int)Math.Round((SpeedSlider.Min + k * (SpeedSlider.Max - SpeedSlider.Min)) / SpeedSlider.Step) * SpeedSlider.Step,
-                            SpeedSlider.Min, SpeedSlider.Max);
+        // [ИЗМЕНЕНО 03.12.2026, шестая правка] до предела типа локомотива (slider.Max: 80 / 120), было до 80
+        potKmh = Math.Clamp((int)Math.Round((SpeedSlider.Min + k * (slider.Max - SpeedSlider.Min)) / SpeedSlider.Step) * SpeedSlider.Step,
+                            SpeedSlider.Min, slider.Max);
         potHave = true;
         slider.Actual = PotSpeed;
         SendPotSpeed();
@@ -658,6 +671,10 @@ public class DriverPanel : FlowLayoutPanel
     /// <summary>[ДОБАВЛЕНО 03.12.2026, четвёртая правка] Скорость, заданная машинистом, км/ч: станция присылает −1, когда
     /// ползунок на 0 (0 у неё — «не задана»).</summary>
     static int LocoKmh(Loco l) => Math.Max(0, l.Kmh);
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, шестая правка] Предельная скорость по типу: маневровый CKD6E — 80, поездной ТЭ33А —
+    /// 120 км/ч (так же считает станция, TrainSim.MaxKmh).</summary>
+    static int MaxOf(Loco l) => l.Sh ? 80 : 120;
 
     /// <summary>Скорость с ручки, но не выше предела (ползунок).</summary>
     int PotSpeed => Math.Min(potKmh, slider.Value);
@@ -702,9 +719,6 @@ public class DriverPanel : FlowLayoutPanel
                 if (l.Consist.Count == 0) Msg("У локомотива нет вагонов", false);
                 else Send("d_uncouple", ("index", l.Consist.Count - 1));
                 break;
-            case "add_freight": Send("d_add", ("wagon", "freight")); break;
-            case "add_passenger": Send("d_add", ("wagon", "passenger")); break;
-            case "remove": Send("d_remove"); break;
             case "take": Send(l.Driver == Net.Me ? "d_release" : "d_take"); break;
             case "stop": want = "stop"; SendMove(true); ShowHandle(3); break;
         }
