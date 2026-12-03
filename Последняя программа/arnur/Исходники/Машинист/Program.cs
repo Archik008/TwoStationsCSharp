@@ -31,6 +31,9 @@ static class Program
         Net.Admin = false;
         DncForm.DriverMode = true;
         DncForm.ExtraSide = () => new DriverPanel();
+        // [ДОБАВЛЕНО 02.12.2026, ИЗМЕНЕНО 03.12.2026] два монитора, как у АКЖТ: одно окно, схемы | кабина (CabForm.cs)
+        DncForm.CabFactory = Cab.Create;
+        DncForm.CabScreen = Cab.Place;
         Application.Run(new DncForm());
     }
 

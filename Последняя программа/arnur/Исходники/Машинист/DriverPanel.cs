@@ -1,3 +1,4 @@
+using System.IO.Ports;
 using System.Text.Json;
 using DncApp;
 using StationApp.Core;
@@ -11,14 +12,19 @@ namespace DriverApp;
 //  «+ грузовой» / «+ пассажирский» / «− вагон». Команда уходит станции, где локомотив; ответ s_result — внизу.
 //  Локомотив ушёл к соседу — выбор идёт за ним (тот же номер, ведёт этот машинист).
 //  [ДОБАВЛЕНО 01.12.2026] В списке и поезда, поставленные ДСП вручную (пометка «поезд»): их машинист ведёт так же.
+//  [ДОБАВЛЕНО 02.12.2026] Пульт на Arduino (Pult.cs): ручка контроллера — назад / стоп / вперёд, кнопки B1…B5 —
+//  действия машиниста для выбранного локомотива. Порт и что на какой кнопке — файл «пульт.txt» в папке настроек.
 //  «Вперёд» — куда смотрит кабина (её запоминает станция, когда машинист берёт локомотив).
+//  [ДОБАВЛЕНО 02.12.2026] Части панели — группами (gHead, gList, gSpeed, gCtl, gPult): на одном мониторе — столбиком
+//  в окне схем, на двух — в кабине (CabView — часть окна на втором мониторе) крупно, в две колонки (ToCab / ToSide, ScaleUi). Спидометр (SpeedGauge) —
+//  расчётная скорость: только показывает, на движение не влияет.
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
 {
     record Wag(string N, string K, bool P);
     record Loco(string Station, int N, string Sec, string Cat, bool Sh, string Dir, string Cab, string Driver, bool Drive,
-                string Waiting, bool Couple, bool Uncouple, List<Wag> Consist, bool IsLoco = true);
+                string Waiting, bool Couple, bool Uncouple, List<Wag> Consist, bool IsLoco = true, double Step = 2);
 
     class StationLocos
     {
@@ -35,6 +41,12 @@ public class DriverPanel : FlowLayoutPanel
     readonly System.Windows.Forms.Timer timer = new() { Interval = 700 };
     readonly ToolTip tips = new();
     readonly List<Button> needSel = new();
+    // [ДОБАВЛЕНО 02.12.2026] группы панели (кабина на втором мониторе) и спидометр
+    readonly FlowLayoutPanel gHead = Group(), gList = Group(), gSpeed = Group(), gCtl = Group(), gPult = Group();
+    readonly SpeedGauge gauge = new();
+    readonly System.Windows.Forms.Timer speedTimer = new() { Interval = 100 };
+    float speed;
+    string moveDir = "";
     (string station, int n)? sel;
     bool filling;
     int seq;
@@ -45,9 +57,9 @@ public class DriverPanel : FlowLayoutPanel
         WrapContents = false;
         AutoSize = true;
         Margin = new Padding(0, 6, 0, 0);
-        Controls.Add(new Label { Text = "Машинист", AutoSize = true, Font = new Font("Segoe UI", 12f, FontStyle.Bold), Margin = new Padding(3, 8, 3, 2) });
-        Controls.Add(lblMode);
-        Controls.Add(new Label { Text = "Локомотивы и поезда, поставленные ДСП:", AutoSize = true, Margin = new Padding(3, 4, 3, 2) });   // [ИЗМЕНЕНО 01.12.2026]
+        gHead.Controls.Add(new Label { Text = "Машинист", AutoSize = true, Font = new Font("Segoe UI", 12f, FontStyle.Bold), Margin = new Padding(3, 8, 3, 2) });
+        gHead.Controls.Add(lblMode);
+        gList.Controls.Add(new Label { Text = "Локомотивы и поезда, поставленные ДСП:", AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 4, 3, 2) });   // [ИЗМЕНЕНО 01.12.2026]
         list.SelectedIndexChanged += (_, _) =>
         {
             if (filling) return;
@@ -55,30 +67,40 @@ public class DriverPanel : FlowLayoutPanel
             ShowSel();
         };
         tips.SetToolTip(list, "Локомотивы (маневровые и категории «локомотив») и поезда, поставленные ДСП вручную, всех станций на связи.\nПоезда по расписанию идут по сигналам — их здесь нет. Выберите свой");
-        Controls.Add(list);
-        Controls.Add(lblSel);
+        gList.Controls.Add(list);
+        gSpeed.Controls.Add(gauge);
+        gCtl.Controls.Add(lblSel);
 
-        Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
+        gCtl.Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
                          Btn("Отпустить", "d_release", "Отпустить локомотив — его сможет взять другой машинист")));
         var bBack = Btn("◀ Назад", "d_move", "Ехать назад (от кабины) до «Стоп» или препятствия", ("dir", "back"));
         var bStop = Btn("■ Стоп", "d_move", "Остановиться", ("dir", "stop"));
         var bFwd = Btn("Вперёд ▶", "d_move", "Ехать вперёд (куда смотрит кабина) до «Стоп» или препятствия", ("dir", "fwd"));
-        foreach (var b in new[] { bBack, bStop, bFwd }) { b.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold); b.MinimumSize = new Size(82, 40); }
+        // [ИЗМЕНЕНО 02.12.2026] ширина 82 → 76: вокруг кнопок — рамки режима ручки пульта (HandleFrames)
+        foreach (var b in new[] { bBack, bStop, bFwd }) { b.Font = new Font("Segoe UI", 10.5f, FontStyle.Bold); b.MinimumSize = new Size(76, 40); }
+        // свой цвет кнопки: иначе она берёт цвет рамки (BackColor наследуется от родителя) и заливается целиком
+        foreach (var b in new[] { bBack, bFwd }) { b.BackColor = SystemColors.Control; b.UseVisualStyleBackColor = true; }
         bStop.BackColor = Color.FromArgb(200, 60, 50);
         bStop.ForeColor = Color.White;
-        Controls.Add(Row(bBack, bStop, bFwd));
+        frBack = Frame(bBack); frStop = Frame(bStop); frFwd = Frame(bFwd);
+        gCtl.Controls.Add(Row(frBack, frStop, frFwd));
         var bUnc = new Button { Text = "Отцепить…", AutoSize = true, Margin = new Padding(2) };
         bUnc.Click += (_, _) => UncoupleMenu(bUnc);
         tips.SetToolTip(bUnc, "Отцепить вагоны: выбрать вагон, с которого отцепить (вагоны от локомотива по порядку)");
         needSel.Add(bUnc);
-        Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc,
+        gCtl.Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc,
                          Btn("− вагон", "d_remove", "Убрать последний вагон")));
-        Controls.Add(Row(Btn("+ грузовой", "d_add", "Добавить грузовой вагон к локомотиву", ("kind", "freight")),
-                         Btn("+ пассажирский", "d_add", "Добавить пассажирский вагон к локомотиву", ("kind", "passenger"))));
-        Controls.Add(lblMsg);
+        gCtl.Controls.Add(Row(Btn("+ грузовой", "d_add", "Добавить грузовой вагон к локомотиву", ("wagon", "freight")),
+                         Btn("+ пассажирский", "d_add", "Добавить пассажирский вагон к локомотиву", ("wagon", "passenger"))));
+        gCtl.Controls.Add(lblMsg);
+        AddPultUi();   // [ДОБАВЛЕНО 02.12.2026]
+        Controls.AddRange(new Control[] { gHead, gList, gSpeed, gCtl, gPult });
+        speedTimer.Tick += (_, _) => TickSpeed();
+        speedTimer.Start();
+        Cab.Panel = this;
 
         DispatchLink.EventReceived += OnEvent;
-        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); };
+        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); speedTimer.Dispose(); pult?.Dispose(); };
         timer.Tick += (_, _) => Poll();
         timer.Start();
         Fill();
@@ -87,6 +109,87 @@ public class DriverPanel : FlowLayoutPanel
     record Item(Loco L, string Text)
     {
         public override string ToString() => Text;
+    }
+
+    static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
+
+    // ---------------- кабина на втором мониторе  [ДОБАВЛЕНО 02.12.2026] ----------------
+
+    /// <summary>Панель — в кабине (CabView), а не в левой панели окна.</summary>
+    public bool InCab => gCtl.Parent != this;
+
+    /// <summary>Перенести части панели в кабину: слева — заголовок, список, пульт; справа — спидометр и управление; крупнее в k раз.</summary>
+    public void ToCab(Control left, Control right, float k)
+    {
+        ScaleUi(k);
+        var gb = baseUi[gauge].Size;   // спидометр в кабине — ещё в 1,4 раза крупнее
+        gauge.Size = new Size((int)(gb.Width * k * 1.4f), (int)(gb.Height * k * 1.4f));
+        if (InCab) return;
+        left.Controls.AddRange(new Control[] { gHead, gList, gPult });
+        right.Controls.AddRange(new Control[] { gSpeed, gCtl });
+        Visible = false;
+    }
+
+    /// <summary>Вернуть части панели в окно схем (один монитор), в обычном размере.</summary>
+    public void ToSide()
+    {
+        ScaleUi(1f);
+        if (!InCab) return;
+        Controls.AddRange(new Control[] { gHead, gList, gSpeed, gCtl, gPult });
+        Visible = true;
+    }
+
+    record Base(Font Font, Size Min, Size Max, Size Size, Padding Margin, Padding Padding, bool Fixed);
+    readonly Dictionary<Control, Base> baseUi = new();
+
+    /// <summary>Крупнее / мельче в k раз от исходного: шрифты, размеры, отступы (исходное запоминается при первом вызове).</summary>
+    void ScaleUi(float k)
+    {
+        Size S(Size s) => new((int)(s.Width * k), (int)(s.Height * k));
+        Padding P(Padding p) => new((int)(p.Left * k), (int)(p.Top * k), (int)(p.Right * k), (int)(p.Bottom * k));
+        // сначала запомнить исходное у всех (шрифт наследуется: запомнить после увеличения родителя — увеличить дважды)
+        void Remember(Control c)
+        {
+            if (!baseUi.ContainsKey(c))
+                baseUi[c] = new Base(c.Font, c.MinimumSize, c.MaximumSize, c.Size, c.Margin, c.Padding, !c.AutoSize && c is not FlowLayoutPanel);
+            foreach (Control x in c.Controls) Remember(x);
+        }
+        void Walk(Control c)
+        {
+            var b = baseUi[c];
+            c.Font = new Font(b.Font.FontFamily, b.Font.Size * k, b.Font.Style);
+            c.MinimumSize = S(b.Min);
+            c.MaximumSize = S(b.Max);
+            c.Margin = P(b.Margin);
+            c.Padding = P(b.Padding);
+            // [ИЗМЕНЕНО 03.12.2026] и у авторазмерных: кнопка (AutoSizeMode = GrowOnly) сама не сжимается обратно
+            // из кабины в левую панель — оставалась широкой
+            c.Size = S(b.Size);
+            foreach (Control x in c.Controls) Walk(x);
+        }
+        var groups = new[] { gHead, gList, gSpeed, gCtl, gPult };
+        foreach (var g in groups) Remember(g);
+        SuspendLayout();
+        foreach (var g in groups) Walk(g);
+        ResumeLayout();
+    }
+
+    /// <summary>Спидометр: расчётная скорость выбранного локомотива — едет (у станции ход «едет») или стоит; разгон
+    /// 8 км/ч в секунду, торможение 15. Условно, как на маневрах: 40 км/ч без вагонов, 25 — с вагонами; станция
+    /// с ускоренной имитацией (меньше секунд на участок) — быстрее. На движение не влияет.</summary>
+    void TickSpeed()
+    {
+        var l = Selected();
+        float target = 0;
+        if (l != null && l.Drive)
+        {
+            target = (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));
+            moveDir = l.Dir == l.Cab ? "вперёд ▶" : "◀ назад";
+        }
+        float dt = speedTimer.Interval / 1000f;
+        speed = target > speed ? Math.Min(target, speed + 8 * dt) : Math.Max(target, speed - 15 * dt);
+        string text = l == null ? "" : speed > 0.5f ? $"№{l.N} · {L.T(moveDir)}" : L.F("№{0} · стоит", l.N);
+        gauge.SetSpeed(speed, text);
     }
 
     static FlowLayoutPanel Row(params Control[] cs)
@@ -109,6 +212,7 @@ public class DriverPanel : FlowLayoutPanel
 
     void Poll()
     {
+        PultWatch();   // [ДОБАВЛЕНО 02.12.2026] пульт замолчал — стоп
         foreach (var st in Net.Stations.Values.Where(s => s.Online))
             DispatchLink.SendEvent(st.Id, new { kind = "d_list" });
         foreach (var id in data.Keys.ToList())
@@ -120,7 +224,7 @@ public class DriverPanel : FlowLayoutPanel
     {
         if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
         var d = new Dictionary<string, object> { ["kind"] = kind, ["train"] = l.N, ["tag"] = "d" + (++seq) };
-        foreach (var (k, v) in args) d[k] = v;
+        foreach (var (k, v) in args) d.TryAdd(k, v);   // [ИЗМЕНЕНО 02.12.2026] было d[k] = v — («kind», «freight») затирал команду d_add
         DispatchLink.SendEvent(l.Station, d);
     }
 
@@ -140,7 +244,8 @@ public class DriverPanel : FlowLayoutPanel
                                 Str(x, "driver"), Bool(x, "drive"), Str(x, "waiting"), Bool(x, "couple"), Bool(x, "uncouple"),
                                 x.TryGetProperty("consist", out var c) && c.ValueKind == JsonValueKind.Array
                                     ? c.EnumerateArray().Select(w => new Wag(Str(w, "n"), Str(w, "k"), Bool(w, "p"))).ToList() : new(),
-                                !x.TryGetProperty("loco", out _) || Bool(x, "loco")));
+                                !x.TryGetProperty("loco", out _) || Bool(x, "loco"),
+                                x.TryGetProperty("step", out var st2) && st2.TryGetDouble(out var sv) && sv > 0 ? sv : 2));   // [ДОБАВЛЕНО 02.12.2026] с на участок
                     data[from] = sl;
                     break;
                 }
@@ -195,6 +300,7 @@ public class DriverPanel : FlowLayoutPanel
                      : L.F("Ручное управление включено на {0} станциях из {1}.", on, all);
         lblMode.ForeColor = on > 0 ? Color.DarkGreen : Color.DarkRed;
         ShowSel();
+        SendMove(false);   // [ДОБАВЛЕНО 02.12.2026] ручка контроллера держит ход (например, после препятствия)
     }
 
     void ShowSel()
@@ -223,6 +329,215 @@ public class DriverPanel : FlowLayoutPanel
                         (_, _) => Send("d_uncouple", ("index", idx)));
         }
         m.Show(at, new Point(0, at.Height));
+    }
+
+    // ---------------- пульт на Arduino  [ДОБАВЛЕНО 02.12.2026] ----------------
+
+    /// <summary>Что можно поставить на кнопку пульта (файл «пульт.txt»: b1=couple …).</summary>
+    static readonly Dictionary<string, string> Actions = new()
+    {
+        ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон", ["add_freight"] = "+ грузовой",
+        ["add_passenger"] = "+ пассажирский", ["remove"] = "− вагон", ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
+    };
+    readonly string[] btnAction = { "couple", "uncouple", "add_freight", "remove", "take" };
+    // [ДОБАВЛЕНО 02.12.2026] рамки вокруг «Назад / Стоп / Вперёд»: какой режим сейчас задаёт ручка пульта
+    Panel frBack, frStop, frFwd;
+    static readonly Color FrameOn = Color.FromArgb(255, 170, 0), FrameHold = Color.FromArgb(255, 222, 150);
+
+    static Panel Frame(Control c)
+    {
+        var p = new Panel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(4), Margin = new Padding(1) };
+        c.Margin = Padding.Empty;
+        c.Location = new Point(4, 4);   // Padding сдвигает только прикреплённые (Dock) — кнопку ставим в середину рамки сами
+        p.Controls.Add(c);
+        return p;
+    }
+
+    /// <summary>Рамка вокруг кнопки режима, который задаёт ручка: яркая — ручка в 1-м / 3-м / 5-м диапазоне,
+    /// бледная — в зазоре (2-й, 4-й: действует прежний режим). Пульт не подключён — рамок нет.</summary>
+    void ShowHandle(int zone)
+    {
+        var mode = pult == null ? null : want;
+        var color = zone is 2 or 4 ? FrameHold : FrameOn;
+        frBack.BackColor = mode == "back" ? color : Color.Transparent;
+        frStop.BackColor = mode == "stop" ? color : Color.Transparent;
+        frFwd.BackColor = mode == "fwd" ? color : Color.Transparent;
+    }
+    Pult pult;
+    string savedPort = "";
+    readonly ComboBox cbPort = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Margin = new Padding(3, 4, 3, 3) };
+    readonly Button bPult = new() { Text = "Подключить", AutoSize = true, Margin = new Padding(2) };
+    readonly Label lblPult = new() { AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 2, 3, 2) };
+    readonly Label lblKeys = new() { AutoSize = true, MaximumSize = new Size(262, 0), ForeColor = Color.DimGray, Margin = new Padding(3, 2, 3, 4) };
+    string want;               // что велит ручка: "fwd" | "back" | "stop"; null — пульт ещё ничего не велел
+    DateTime wantSentAt;
+    bool[] prevBtn = new bool[5];
+    static string PultFile => Path.Combine(Settings.Dir, "пульт.txt");
+
+    void AddPultUi()
+    {
+        gPult.Controls.Add(new Label { Text = "Пульт (Arduino):", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 10, 3, 2) });
+        bPult.Click += (_, _) => { if (pult != null) PultOff("пульт отключён"); else PultOn(cbPort.SelectedItem as string); };
+        cbPort.DropDown += (_, _) => FillPorts();
+        tips.SetToolTip(cbPort, "COM-порт платы Arduino с пультом (9600 бод)");
+        tips.SetToolTip(bPult, "Подключить пульт: ручка контроллера — назад / стоп / вперёд, кнопки — действия машиниста.\n" +
+                               "Команды идут выбранному в списке локомотиву");
+        gPult.Controls.Add(Row(cbPort, bPult));
+        gPult.Controls.Add(lblPult);
+        gPult.Controls.Add(lblKeys);
+        LoadPult();
+        FillPorts();
+        ShowKeys();
+        lblPult.Text = L.T("Пульт не подключён.");
+        if (savedPort.Length > 0 && SerialPort.GetPortNames().Contains(savedPort)) PultOn(savedPort);
+    }
+
+    void FillPorts()
+    {
+        var cur = cbPort.SelectedItem as string ?? savedPort;
+        cbPort.Items.Clear();
+        foreach (var n in SerialPort.GetPortNames().OrderBy(n => n.Length).ThenBy(n => n)) cbPort.Items.Add(n);
+        if (cur.Length > 0 && cbPort.Items.Contains(cur)) cbPort.SelectedItem = cur;
+        else if (cbPort.Items.Count > 0) cbPort.SelectedIndex = 0;
+    }
+
+    void LoadPult()
+    {
+        try
+        {
+            if (!File.Exists(PultFile)) { SavePult(); return; }   // раскладка кнопок по умолчанию — чтобы было что править
+            foreach (var line in File.ReadAllLines(PultFile))
+            {
+                int i = line.IndexOf('=');
+                if (i <= 0 || line.TrimStart().StartsWith("#")) continue;
+                var (k, v) = (line[..i].Trim().ToLowerInvariant(), line[(i + 1)..].Trim());
+                if (k == "port") savedPort = v;
+                else if (k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
+            }
+        }
+        catch { }
+    }
+
+    void SavePult()
+    {
+        try
+        {
+            Directory.CreateDirectory(Settings.Dir);
+            var lines = new List<string>
+            {
+                "# Пульт машиниста на Arduino: порт и что делает каждая кнопка (B1…B5 — порядок в скетче).",
+                "# Действия: " + string.Join(", ", Actions.Keys),
+                "port=" + savedPort,
+            };
+            for (int i = 0; i < btnAction.Length; i++) lines.Add($"b{i + 1}={btnAction[i]}");
+            File.WriteAllLines(PultFile, lines);
+        }
+        catch { }
+    }
+
+    void ShowKeys() => lblKeys.Text = L.T("Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).") + "\n" +
+        string.Join("  ", btnAction.Select((a, i) => $"B{i + 1}: {L.T(Actions[a])}"));
+
+    void PultOn(string name)
+    {
+        if (string.IsNullOrEmpty(name)) { lblPult.Text = L.T("Нет COM-портов — подключите плату пульта."); lblPult.ForeColor = Color.DarkRed; return; }
+        try
+        {
+            pult = new Pult(name);
+            pult.Reading += OnPult;
+            pult.Failed += why => PultOff(L.T("связь с пультом потеряна: ") + why);
+            savedPort = name;
+            SavePult();
+            want = null;
+            prevBtn = new bool[5];
+            bPult.Text = L.T("Отключить");
+            cbPort.Enabled = false;
+            lblPult.Text = L.F("Пульт на {0}: ждём данные…", name);
+            lblPult.ForeColor = Color.DarkGreen;
+        }
+        catch (Exception ex)
+        {
+            pult = null;
+            lblPult.Text = L.F("Не открыть {0}: {1}", name, ex.Message);
+            lblPult.ForeColor = Color.DarkRed;
+        }
+    }
+
+    /// <summary>Отключить пульт; если ручка вела локомотив — остановить его.</summary>
+    void PultOff(string why)
+    {
+        pult?.Dispose();
+        pult = null;
+        if (want is "fwd" or "back") { want = "stop"; SendMove(true); }
+        want = null;
+        ShowHandle(0);
+        bPult.Text = L.T("Подключить");
+        cbPort.Enabled = true;
+        lblPult.Text = L.T(why);
+        lblPult.ForeColor = Color.DarkRed;
+    }
+
+    /// <summary>Пульт молчит дольше 3 с (плата зависла, провод) — локомотив, который вела ручка, останавливается.</summary>
+    void PultWatch()
+    {
+        if (pult == null || want is not ("fwd" or "back") || (DateTime.Now - pult.LastAt).TotalSeconds < 3) return;
+        want = "stop";
+        SendMove(true);
+        ShowHandle(3);
+        lblPult.Text = L.T("Пульт молчит — локомотив остановлен.");
+        lblPult.ForeColor = Color.DarkRed;
+    }
+
+    static string ZoneTitle(int z) => z switch { 1 => "назад", 3 => "стоп", 5 => "вперёд", _ => "без изменений" };
+
+    void OnPult(Pult.Data d)
+    {
+        int z = Pult.Zone(d.Pot1);
+        string w = z switch { 1 => "back", 3 => "stop", 5 => "fwd", _ => want };
+        if (w != want) { want = w; SendMove(true); }
+        for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
+            if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
+        prevBtn = d.Buttons;
+        ShowHandle(z);
+        var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
+        lblPult.Text = L.F("Ручка: {0} — диапазон {1} ({2})", d.Pot1, z, L.T(ZoneTitle(z))) + "\n" +
+                       L.F("POT2: {0} · нажаты: {1}", d.Pot2, pressed.Count > 0 ? string.Join(" ", pressed) : "—");
+        lblPult.ForeColor = Color.DarkGreen;
+    }
+
+    /// <summary>Ход по ручке контроллера. force — сразу (ручку повернули); иначе — только если локомотив ведёт
+    /// этот машинист и он едет не так, как велит ручка (встал у препятствия, ход сбросили), не чаще раза в 1,5 с.</summary>
+    void SendMove(bool force)
+    {
+        if (want == null || pult == null && !force) return;
+        if (Selected() is not { } l) { if (force) Msg("Выберите локомотив в списке", false); return; }
+        if (!force)
+        {
+            if (l.Driver != Net.Me || (DateTime.Now - pult.LastAt).TotalSeconds > 3) return;
+            bool fwd = l.Dir == l.Cab;
+            bool ok = want == "stop" ? !l.Drive : l.Drive && fwd == (want == "fwd");
+            if (ok || (DateTime.Now - wantSentAt).TotalSeconds < 1.5) return;
+        }
+        wantSentAt = DateTime.Now;
+        Send("d_move", ("dir", want));
+    }
+
+    void PultButton(string action)
+    {
+        if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
+        switch (action)
+        {
+            case "couple": Send("d_couple"); break;
+            case "uncouple":
+                if (l.Consist.Count == 0) Msg("У локомотива нет вагонов", false);
+                else Send("d_uncouple", ("index", l.Consist.Count - 1));
+                break;
+            case "add_freight": Send("d_add", ("wagon", "freight")); break;
+            case "add_passenger": Send("d_add", ("wagon", "passenger")); break;
+            case "remove": Send("d_remove"); break;
+            case "take": Send(l.Driver == Net.Me ? "d_release" : "d_take"); break;
+            case "stop": want = "stop"; SendMove(true); ShowHandle(3); break;
+        }
     }
 
     void Msg(string text, bool ok)

@@ -36,4 +36,9 @@
   <ItemGroup>
     <Compile Include="..\Общее\DevelopersForm.cs" Link="Shared\DevelopersForm.cs" />
   </ItemGroup>
+
+  <!-- [ДОБАВЛЕНО 02.12.2026] пульт машиниста на Arduino (COM-порт, Pult.cs) -->
+  <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
+  </ItemGroup>
 </Project>

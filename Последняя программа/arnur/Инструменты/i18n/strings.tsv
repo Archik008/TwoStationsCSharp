@@ -3980,3 +3980,31 @@ id {0} уже у другой тормозной позиции — другая
 # [ДОБАВЛЕНО 02.12.2026] прицепка / отцепка — только у машиниста
 Прицепка и отцепка вагонов — у машиниста (ручное управление)	Вагондарды тіркеу және ажырату — машинисте (қолмен басқару)	Coupling and uncoupling wagons is done by the driver (manual control)
 прицепку и отцепку вагонов выполняет машинист (ручное управление)	вагондарды тіркеуді және ажыратуды машинист орындайды (қолмен басқару)	the driver couples and uncouples wagons (manual control)
+# [ДОБАВЛЕНО 02.12.2026] машинист: пульт на Arduino
+Отцепить последний вагон	Соңғы вагонды ажырату	Uncouple the last wagon
+Взять / Отпустить	Алу / Босату	Take / Release
+Пульт (Arduino):	Пульт (Arduino):	Control panel (Arduino):
+пульт отключён	пульт ажыратылды	control panel disconnected
+COM-порт платы Arduino с пультом (9600 бод)	Пульті бар Arduino платасының COM-порты (9600 бод)	COM port of the Arduino control panel board (9600 baud)
+Подключить пульт: ручка контроллера — назад / стоп / вперёд, кнопки — действия машиниста.\nКоманды идут выбранному в списке локомотиву	Пультті қосу: контроллер тұтқасы — артқа / тоқта / алға, батырмалар — машинист әрекеттері.\nКомандалар тізімде таңдалған локомотивке жіберіледі	Connect the control panel: controller handle — back / stop / forward, buttons — driver actions.\nCommands go to the locomotive selected in the list
+Пульт не подключён.	Пульт қосылмаған.	Control panel not connected.
+Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).	Тұтқа: 1-ауқым — артқа, 3-ауқым — тоқта, 5-ауқым — алға (2-ші және 4-ші — өзгеріссіз).	Handle: range 1 — back, range 3 — stop, range 5 — forward (ranges 2 and 4 — no change).
+Нет COM-портов — подключите плату пульта.	COM-порттар жоқ — пульт платасын қосыңыз.	No COM ports — connect the control panel board.
+связь с пультом потеряна: 	пультпен байланыс үзілді: 	connection to the control panel lost: 
+Пульт на {0}: ждём данные…	Пульт {0} портында: деректер күтілуде…	Control panel on {0}: waiting for data…
+Не открыть {0}: {1}	{0} ашылмады: {1}	Cannot open {0}: {1}
+Пульт молчит — локомотив остановлен.	Пульт үнсіз — локомотив тоқтатылды.	The control panel is silent — the locomotive is stopped.
+назад	артқа	back
+стоп	тоқта	stop
+вперёд	алға	forward
+без изменений	өзгеріссіз	no change
+Ручка: {0} — диапазон {1} ({2})	Тұтқа: {0} — {1}-ауқым ({2})	Handle: {0} — range {1} ({2})
+POT2: {0} · нажаты: {1}	POT2: {0} · басылған: {1}	POT2: {0} · pressed: {1}
+# [ДОБАВЛЕНО 02.12.2026] машинист: кабина на втором мониторе, спидометр
+Кабина машиниста — на {0} мониторе	Машинист кабинасы — {0} мониторда	Driver cab — on the {0} monitor
+основном	негізгі	primary
+втором	екінші	second
+Машинист — кабина	Машинист — кабина	Driver — cab
+вперёд ▶	алға ▶	forward ▶
+◀ назад	◀ артқа	◀ back
+№{0} · стоит	№{0} · тұр	No.{0} · standing

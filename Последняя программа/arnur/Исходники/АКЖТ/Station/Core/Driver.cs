@@ -20,7 +20,8 @@ namespace StationApp.Core;
 //                        d_move {train, dir: fwd | back | stop, tag}
 //                        d_couple {train, tag}          прицепиться к вагонам рядом или прицепить вагоны к поезду
 //                        d_uncouple {train, index, tag} отцепить с вагона index (0 — от локомотива)
-//                        d_add {train, kind: freight | passenger, tag}, d_remove {train, index, tag}
+//                        d_add {train, wagon: freight | passenger, tag}, d_remove {train, index, tag}
+//                        ([ИЗМЕНЕНО 02.12.2026] было kind: freight | passenger — совпадало с полем kind команды)
 //                        → s_result {tag, ok, reason}
 //  При уходе к соседу машинист, ход и кабина едут в паспорте поезда (Core/Radio.cs) — ведёт дальше там.
 // =====================================================================
@@ -104,7 +105,7 @@ public static class Driver
         locos = sim.Trains.Where(t => !t.Leaving && TrainSim.Drivable(t)).OrderBy(t => t.Number).Select(t => new
         {
             n = t.Number, sec = t.Head?.Label ?? "", cat = t.Category, sh = t.Shunting, dir = t.Dir.ToString(),
-            loco = Shunting.IsLoco(t), wagons = t.Wagons,   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
+            loco = Shunting.IsLoco(t), wagons = t.Wagons, step = sim.StepSeconds,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
             cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
             // поезд, поставленный ДСП: прицепить вагоны рядом / отцепить — когда стоит (Shunting.Couple / Uncouple сами проверят)
             couple = Shunting.IsLoco(t) ? Shunting.CanCouple(t) || Shunting.CanAttach(t) : Shunting.Standing(t),
@@ -159,7 +160,7 @@ public static class Driver
                 err = Shunting.Uncouple(t, Int(d, "index"));
                 break;
             case "d_add":
-                err = Shunting.AddWagonToLoco(t, Str(d, "kind") == "passenger");
+                err = Shunting.AddWagonToLoco(t, Str(d, "wagon") == "passenger");   // [ИЗМЕНЕНО 02.12.2026] было "kind"
                 break;
             case "d_remove":
                 err = Shunting.RemoveWagonFromLoco(t, d.TryGetProperty("index", out var ie) && ie.TryGetInt32(out var iv) ? iv : -1);
