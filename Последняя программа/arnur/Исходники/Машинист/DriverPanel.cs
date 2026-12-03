@@ -29,6 +29,14 @@ namespace DriverApp;
 //  [ДОБАВЛЕНО 03.12.2026, третья правка] С пультом скорость задаёт ручка POT2 (0…1023 → 0…80 км/ч), а ползунок —
 //  ПРЕДЕЛ (его ставят мышью, как раньше): станции уходит меньшее из двух — с ручки быстрее предела не поедет. Без
 //  пульта ползунок — сама скорость, как раньше.
+//  [ИЗМЕНЕНО 03.12.2026, восьмая правка] Поезд с пульта не ехал: на плате без второй ручки (или с ручкой в нуле) POT2 = 0 давало «скорость 0» —
+//  локомотив стоял с включённым ходом. Теперь POT2 задаёт скорость, только когда её повернули (сдвиг ≥ 40 от
+//  первого показания); пока не трогали или её нет — скорость с ползунка. И POT2 — 5…предел (не 0): остановка —
+//  ручкой POT1 («стоп»), 0 км/ч — только ползунком мышью.
+//  [ИЗМЕНЕНО 03.12.2026, девятая правка] По просьбе: направление — только кнопками окна («◀ Назад / ■ Стоп / Вперёд ▶»), ручка пульта — только
+//  скорость: 0…1023 → 0…предел, ползунок окна повторяет её (подвинули ползунок мышью — действует, пока ручку не
+//  повернут). Без пульта — ползунок мышью. Какая ручка — POT1 (по умолчанию) или POT2: «pot=2» в «пульт.txt».
+//  Было: POT1 — назад / стоп / вперёд (5 диапазонов, рамки вокруг кнопок хода), POT2 — скорость с пределом-ползунком.
 //  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Скорость — от 0 (было от 5): 0 — локомотив стоит, ход не сбрасывается
 //  (станция: DriveKmh = −1 → в списке kmh = −1, здесь — 0, LocoKmh).
 //  [ИЗМЕНЕНО 03.12.2026, шестая правка] «Режим» → «Тип локомотива»: маневровый — тепловоз CKD6E, до 80 км/ч, поездной —
@@ -139,14 +147,14 @@ public class DriverPanel : FlowLayoutPanel
         slider.Changed += v =>
         {
             if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
-            if (PotOn) { potSent = -1; SendPotSpeed(); return; }   // [ДОБАВЛЕНО 03.12.2026, третья правка] с пультом — предел
+            // [ИЗМЕНЕНО 03.12.2026, девятая правка] и с пультом — как без него (было: с пультом ползунок — предел для POT2)
             sentKmh = v;
             sentAt = Environment.TickCount64;
             Send("d_speed", ("kmh", v));
         };
         tips.SetToolTip(slider, "Скорость локомотива, км/ч: тянуть мышью, колесо мыши или стрелки клавиатуры.\n" +
                                 "Поедет с ней по «Вперёд» / «Назад» (и уже едущий — сразу)\n" +
-                                "С пультом скорость задаёт ручка POT2, а ползунок — предел: быстрее него не поедет");
+                                "С пультом ползунок повторяет ручку скорости на пульте");   // [ИЗМЕНЕНО 03.12.2026, девятая правка] было: POT2 — скорость, ползунок — предел
         gDrive.Controls.Add(slider);
         var bUnc = new Button { Text = "Отцепить…", AutoSize = true, Margin = new Padding(2) };
         bUnc.Click += (_, _) => UncoupleMenu(bUnc);
@@ -302,7 +310,7 @@ public class DriverPanel : FlowLayoutPanel
 
     void Poll()
     {
-        PultWatch();   // [ДОБАВЛЕНО 02.12.2026] пульт замолчал — стоп
+        // [ИЗМЕНЕНО 03.12.2026, девятая правка] PultWatch убран: ручка пульта больше не ведёт ход (направление — кнопками окна)
         foreach (var st in Net.Stations.Values.Where(s => s.Online))
             DispatchLink.SendEvent(st.Id, new { kind = "d_list" });
         foreach (var id in data.Keys.ToList())
@@ -393,7 +401,6 @@ public class DriverPanel : FlowLayoutPanel
                      : L.F("Ручное управление включено на {0} станциях из {1}.", on, all);
         lblMode.ForeColor = on > 0 ? Color.DarkGreen : Color.DarkRed;
         ShowSel();
-        SendMove(false);   // [ДОБАВЛЕНО 02.12.2026] ручка контроллера держит ход (например, после препятствия)
         Follow();          // [ДОБАВЛЕНО 03.12.2026, седьмая правка]
     }
 
@@ -421,7 +428,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 03.12.2026, третья правка] с пультом ползунок — предел машиниста: со станции не подставляем
         if (l != null && !PotOn && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)
             slider.Value = l.Kmh != 0 ? LocoKmh(l) : l.Consist.Count > 0 ? 25 : 40;
-        slider.Actual = PotOn ? PotSpeed : -1;
+        slider.Actual = -1;   // [ИЗМЕНЕНО 03.12.2026, девятая правка] предела больше нет — ползунок и есть скорость
         SendPotSpeed();
         lblNo.Text = l == null ? "" : $"№{l.N}" + (l.IsLoco ? "" : L.T(" · поезд"));
         lblNo.Visible = l != null;
@@ -482,10 +489,10 @@ public class DriverPanel : FlowLayoutPanel
         ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон",
         ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
     };
-    readonly string[] btnAction = { "couple", "uncouple", "stop", "none", "take" };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было couple, uncouple, add_freight, remove, take
+    readonly string[] btnAction = { "couple", "uncouple", "none", "none", "take" };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было couple, uncouple, add_freight, remove, take; [ИЗМЕНЕНО 03.12.2026, восьмая правка] B3 — ничего (было «Стоп»)
     // [ДОБАВЛЕНО 02.12.2026] рамки вокруг «Назад / Стоп / Вперёд»: какой режим сейчас задаёт ручка пульта
     Panel frBack, frStop, frFwd;
-    static readonly Color FrameOn = Color.FromArgb(255, 170, 0), FrameHold = Color.FromArgb(255, 222, 150);
+    // [ИЗМЕНЕНО 03.12.2026, девятая правка] рамки остались только местом вокруг кнопок: ручка больше не задаёт ход (ShowHandle убран)
 
     static Panel Frame(Control c)
     {
@@ -496,29 +503,21 @@ public class DriverPanel : FlowLayoutPanel
         return p;
     }
 
-    /// <summary>Рамка вокруг кнопки режима, который задаёт ручка: яркая — ручка в 1-м / 3-м / 5-м диапазоне,
-    /// бледная — в зазоре (2-й, 4-й: действует прежний режим). Пульт не подключён — рамок нет.</summary>
-    void ShowHandle(int zone)
-    {
-        var mode = pult == null ? null : want;
-        var color = zone is 2 or 4 ? FrameHold : FrameOn;
-        frBack.BackColor = mode == "back" ? color : Color.Transparent;
-        frStop.BackColor = mode == "stop" ? color : Color.Transparent;
-        frFwd.BackColor = mode == "fwd" ? color : Color.Transparent;
-    }
     Pult pult;
     string savedPort = "";
     readonly ComboBox cbPort = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 96, Margin = new Padding(3, 4, 3, 3) };
     readonly Button bPult = new() { Text = "Подключить", AutoSize = true, Margin = new Padding(2) };
     readonly Label lblPult = new() { AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 2, 3, 2) };
     readonly Label lblKeys = new() { AutoSize = true, MaximumSize = new Size(262, 0), ForeColor = Color.DimGray, Margin = new Padding(3, 2, 3, 4) };
-    string want;               // что велит ручка: "fwd" | "back" | "stop"; null — пульт ещё ничего не велел
-    DateTime wantSentAt;
+    // [ИЗМЕНЕНО 03.12.2026, девятая правка] want, wantSentAt (ход по ручке) убраны
     bool[] prevBtn = new bool[5];
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
-    bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные POT2 пришли (potKmh теперь бывает 0)
+    bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные ручки скорости пришли
     long potSentAt;
+    // [ИЗМЕНЕНО 03.12.2026, девятая правка] какая ручка — скорость (1 — POT1, 2 — POT2; «pot=» в «пульт.txt») и показание, при котором ползунок
+    // ставили последний раз (зазор 8 — чтобы дрожание ручки не дёргало скорость); было pot2First
+    int potNo = 1, potRawSet = -1;
     static string PultFile => Path.Combine(Settings.Dir, "пульт.txt");
 
     void AddPultUi()
@@ -527,8 +526,9 @@ public class DriverPanel : FlowLayoutPanel
         bPult.Click += (_, _) => { if (pult != null) PultOff("пульт отключён"); else PultOn(cbPort.SelectedItem as string); };
         cbPort.DropDown += (_, _) => FillPorts();
         tips.SetToolTip(cbPort, "COM-порт платы Arduino с пультом (9600 бод)");
-        tips.SetToolTip(bPult, "Подключить пульт: ручка контроллера — назад / стоп / вперёд, кнопки — действия машиниста.\n" +
-                               "Команды идут выбранному в списке локомотиву");
+        // [ИЗМЕНЕНО 03.12.2026, девятая правка] было: «ручка контроллера — назад / стоп / вперёд»
+        tips.SetToolTip(bPult, "Подключить пульт: ручка — скорость (ползунок повторяет её), кнопки — действия машиниста.\n" +
+                               "Направление — кнопками «Вперёд / Назад» в окне. Команды идут выбранному в списке локомотиву");
         gPult.Controls.Add(Row(cbPort, bPult));
         gPult.Controls.Add(lblPult);
         gPult.Controls.Add(lblKeys);
@@ -559,6 +559,7 @@ public class DriverPanel : FlowLayoutPanel
                 if (i <= 0 || line.TrimStart().StartsWith("#")) continue;
                 var (k, v) = (line[..i].Trim().ToLowerInvariant(), line[(i + 1)..].Trim());
                 if (k == "port") savedPort = v;
+                else if (k == "pot" && v is "1" or "2") potNo = v[0] - '0';   // [ИЗМЕНЕНО 03.12.2026, девятая правка]
                 else if (k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
             }
         }
@@ -575,6 +576,8 @@ public class DriverPanel : FlowLayoutPanel
                 "# Пульт машиниста на Arduino: порт и что делает каждая кнопка (B1…B5 — порядок в скетче).",
                 "# Действия: " + string.Join(", ", Actions.Keys),
                 "port=" + savedPort,
+                "# [ИЗМЕНЕНО 03.12.2026, девятая правка] какая ручка — скорость: 1 — POT1 (A0), 2 — POT2 (A1). Направление — кнопками в окне",
+                "pot=" + potNo,
             };
             for (int i = 0; i < btnAction.Length; i++) lines.Add($"b{i + 1}={btnAction[i]}");
             File.WriteAllLines(PultFile, lines);
@@ -582,7 +585,8 @@ public class DriverPanel : FlowLayoutPanel
         catch { }
     }
 
-    void ShowKeys() => lblKeys.Text = L.T("Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).") + "\n" +
+    // [ИЗМЕНЕНО 03.12.2026, девятая правка] было «Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).»
+    void ShowKeys() => lblKeys.Text = L.F("Ручка POT{0} — скорость (ползунок повторяет её); направление — кнопками «Назад / Стоп / Вперёд».", potNo) + "\n" +
         string.Join("  ", btnAction.Select((a, i) => $"B{i + 1}: {L.T(Actions[a])}"));
 
     void PultOn(string name)
@@ -595,8 +599,8 @@ public class DriverPanel : FlowLayoutPanel
             pult.Failed += why => PultOff(L.T("связь с пультом потеряна: ") + why);
             savedPort = name;
             SavePult();
-            want = null;
             prevBtn = new bool[5];
+            potRawSet = -1;
             bPult.Text = L.T("Отключить");
             cbPort.Enabled = false;
             lblPult.Text = L.F("Пульт на {0}: ждём данные…", name);
@@ -610,62 +614,50 @@ public class DriverPanel : FlowLayoutPanel
         }
     }
 
-    /// <summary>Отключить пульт; если ручка вела локомотив — остановить его.</summary>
+    /// <summary>Отключить пульт. [ИЗМЕНЕНО 03.12.2026, девятая правка] локомотив не останавливаем: ход задают кнопки окна, не ручка.</summary>
     void PultOff(string why)
     {
         pult?.Dispose();
         pult = null;
-        potKmh = 0;                // [ДОБАВЛЕНО 03.12.2026, третья правка] без пульта ползунок — снова сама скорость
+        potKmh = 0;                // [ДОБАВЛЕНО 03.12.2026, третья правка] без пульта ползунок — снова мышью
         potHave = false;
+        potRawSet = -1;
         slider.Actual = -1;
-        if (want is "fwd" or "back") { want = "stop"; SendMove(true); }
-        want = null;
-        ShowHandle(0);
         bPult.Text = L.T("Подключить");
         cbPort.Enabled = true;
         lblPult.Text = L.T(why);
         lblPult.ForeColor = Color.DarkRed;
     }
 
-    /// <summary>Пульт молчит дольше 3 с (плата зависла, провод) — локомотив, который вела ручка, останавливается.</summary>
-    void PultWatch()
-    {
-        if (pult == null || want is not ("fwd" or "back") || (DateTime.Now - pult.LastAt).TotalSeconds < 3) return;
-        want = "stop";
-        SendMove(true);
-        ShowHandle(3);
-        lblPult.Text = L.T("Пульт молчит — локомотив остановлен.");
-        lblPult.ForeColor = Color.DarkRed;
-    }
-
-    static string ZoneTitle(int z) => z switch { 1 => "назад", 3 => "стоп", 5 => "вперёд", _ => "без изменений" };
+    // [ИЗМЕНЕНО 03.12.2026, девятая правка] PultWatch, ZoneTitle, SendMove, ShowHandle (ход по ручке, рамки вокруг кнопок хода) убраны
 
     void OnPult(Pult.Data d)
     {
-        int z = Pult.Zone(d.Pot1);
-        string w = z switch { 1 => "back", 3 => "stop", 5 => "fwd", _ => want };
-        if (w != want) { want = w; SendMove(true); }
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
             if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
         prevBtn = d.Buttons;
-        ShowHandle(z);
-        // [ДОБАВЛЕНО 03.12.2026, третья правка] POT2 — скорость 0…80 км/ч (шаг 5), не выше предела-ползунка
-        double k = Math.Clamp(d.Pot2, 0, 1023) / 1023.0;
-        // [ИЗМЕНЕНО 03.12.2026, шестая правка] до предела типа локомотива (slider.Max: 80 / 120), было до 80
-        potKmh = Math.Clamp((int)Math.Round((SpeedSlider.Min + k * (slider.Max - SpeedSlider.Min)) / SpeedSlider.Step) * SpeedSlider.Step,
-                            SpeedSlider.Min, slider.Max);
-        potHave = true;
-        slider.Actual = PotSpeed;
-        SendPotSpeed();
+        // [ИЗМЕНЕНО 03.12.2026, девятая правка] ручка — скорость: 0…1023 → 0…предел локомотива (шаг 5); ползунок повторяет её. Повернули (сдвиг ≥ 8) —
+        // ползунок встаёт за ручкой и скорость уходит станции; подвинули ползунок мышью — действует, пока ручку не повернут
+        int raw = potNo == 2 ? d.Pot2 : d.Pot1;
+        if (raw >= 0)
+        {
+            potKmh = Math.Clamp((int)Math.Round(Math.Clamp(raw, 0, 1023) / 1023.0 * slider.Max / SpeedSlider.Step) * SpeedSlider.Step, 0, slider.Max);
+            potHave = true;
+            if (potRawSet < 0 || Math.Abs(raw - potRawSet) >= 8)
+            {
+                potRawSet = raw;
+                if (!slider.Dragging && slider.Value != potKmh) slider.Value = potKmh;
+            }
+            SendPotSpeed();
+        }
         var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
-        lblPult.Text = L.F("Ручка: {0} — диапазон {1} ({2})", d.Pot1, z, L.T(ZoneTitle(z))) + "\n" +
-                       // [ИЗМЕНЕНО 03.12.2026, третья правка] было «POT2: {0} · нажаты: {1}»
-                       L.F("POT2: {0} — скорость {1} км/ч (предел {2}) · нажаты: {3}", d.Pot2, PotSpeed, slider.Value,
-                           pressed.Count > 0 ? string.Join(" ", pressed) : "—");
+        lblPult.Text = (raw >= 0 ? L.F("Ручка POT{0}: {1} — скорость {2} км/ч", potNo, raw, potKmh)
+                                 : L.F("Ручки POT{0} в данных платы нет — скорость ползунком", potNo)) + "\n" +
+                       L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—");
         lblPult.ForeColor = Color.DarkGreen;
     }
 
-    /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость (ручка POT2).</summary>
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, четвёртая правка] Скорость, заданная машинистом, км/ч: станция присылает −1, когда
@@ -676,37 +668,18 @@ public class DriverPanel : FlowLayoutPanel
     /// 120 км/ч (так же считает станция, TrainSim.MaxKmh).</summary>
     static int MaxOf(Loco l) => l.Sh ? 80 : 120;
 
-    /// <summary>Скорость с ручки, но не выше предела (ползунок).</summary>
-    int PotSpeed => Math.Min(potKmh, slider.Value);
-
-    /// <summary>Скорость с ручки — станции, для своего локомотива: ручку повернули — не чаще раза в 0,3 с; станция
-    /// едет не с той скоростью (взяли локомотив, выбрали другой) — раз в 1,5 с.</summary>
+    /// <summary>[ИЗМЕНЕНО 03.12.2026, девятая правка] Скорость ползунка (с пультом он повторяет ручку) — станции, для своего локомотива: изменилась —
+    /// не чаще раза в 0,3 с; станция едет не с той скоростью (взяли локомотив, выбрали другой) — раз в 1,5 с.
+    /// Было: скорость с POT2, не выше ползунка-предела.</summary>
     void SendPotSpeed()
     {
         if (!PotOn || Selected() is not { } l || l.Driver != Net.Me) return;
-        int v = PotSpeed;
+        int v = slider.Value;
         long now = Environment.TickCount64;
         if (v != potSent ? now - potSentAt < 300 : LocoKmh(l) == v || now - potSentAt < 1500) return;
         potSent = v;
         potSentAt = sentAt = now;
         Send("d_speed", ("kmh", v));
-    }
-
-    /// <summary>Ход по ручке контроллера. force — сразу (ручку повернули); иначе — только если локомотив ведёт
-    /// этот машинист и он едет не так, как велит ручка (встал у препятствия, ход сбросили), не чаще раза в 1,5 с.</summary>
-    void SendMove(bool force)
-    {
-        if (want == null || pult == null && !force) return;
-        if (Selected() is not { } l) { if (force) Msg("Выберите локомотив в списке", false); return; }
-        if (!force)
-        {
-            if (l.Driver != Net.Me || (DateTime.Now - pult.LastAt).TotalSeconds > 3) return;
-            bool fwd = l.Dir == l.Cab;
-            bool ok = want == "stop" ? !l.Drive : l.Drive && fwd == (want == "fwd");
-            if (ok || (DateTime.Now - wantSentAt).TotalSeconds < 1.5) return;
-        }
-        wantSentAt = DateTime.Now;
-        Send("d_move", ("dir", want));
     }
 
     void PultButton(string action)
@@ -720,7 +693,7 @@ public class DriverPanel : FlowLayoutPanel
                 else Send("d_uncouple", ("index", l.Consist.Count - 1));
                 break;
             case "take": Send(l.Driver == Net.Me ? "d_release" : "d_take"); break;
-            case "stop": want = "stop"; SendMove(true); ShowHandle(3); break;
+            case "stop": Send("d_move", ("dir", "stop")); break;   // [ИЗМЕНЕНО 03.12.2026, девятая правка] было через ход ручки (want)
         }
     }
 
