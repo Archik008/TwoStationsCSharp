@@ -713,9 +713,12 @@ public class JsonLayout
                     // без светофора на границе въезжаем на участок, только если через него можно проехать при нынешних
                     // стрелках. Со светофором — можно: он закрыт, а маршрут, который его откроет, сам поставит стрелки
                     // («со станционного пути — всегда через маневровый светофор» у Алгабаса)
+                    // [ИЗМЕНЕНО 03.12.2026] со светофором — шаг «не по рельсам» (OffRails): поезд стоит у светофора, но
+                    // проехать его не по рельсам нельзя (машинист в ручном режиме светофоры не смотрит)
                     var sig = SignalOn(key, d);
-                    if (sig == null && !PassesThrough(nb.Key, nb.InSide, nsec)) return;
-                    cands.Add(new TrackStep { Section = nsec, Dir = d, Signal = sig });
+                    bool rails = PassesThrough(nb.Key, nb.InSide, nsec);
+                    if (sig == null && !rails) return;
+                    cands.Add(new TrackStep { Section = nsec, Dir = d, Signal = sig, OffRails = !rails });
                     return;
                 }
                 if (nb.Tile.T == "exit") { cands.Add(new TrackStep { Exit = true, ExitName = "за край схемы", Dir = d, Signal = SignalOn(nb.Key, d) ?? SignalOn(key, d) }); return; }
@@ -728,7 +731,9 @@ public class JsonLayout
         }
 
         if (cands.Count == 0) return null;
-        var step = cands.FirstOrDefault(c => c.Section != null || c.Exit || c.Buffer);
+        // [ИЗМЕНЕНО 03.12.2026] выход по рельсам — раньше выхода «не по рельсам»
+        var step = cands.FirstOrDefault(c => !c.OffRails && (c.Section != null || c.Exit || c.Buffer))
+                ?? cands.FirstOrDefault(c => c.Section != null || c.Exit || c.Buffer);
         // [ДОБАВЛЕНО 18.11.2026] из участка несколько выходов (большой участок, петля, перекрёстный съезд) — поезд едет
         // по своему заданному маршруту: на следующий участок маршрута, а не на первый попавшийся выход.
         // Раньше в таких схемах поезд уходил не туда, куда маршрут (или бегал по кругу между двумя участками).

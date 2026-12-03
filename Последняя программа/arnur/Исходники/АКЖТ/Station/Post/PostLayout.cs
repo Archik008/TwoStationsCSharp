@@ -276,11 +276,13 @@ public class PostLayout
     public TrackStep Next(TrackSection s, Dir d)
     {
         TrackStep To(TrackSection x, Dir nd, RailSignal sig = null) => new() { Section = x, Dir = nd, Signal = sig };
+        // [ДОБАВЛЕНО 03.12.2026] стрелка с пошёрстного направления не по ходу — шаг «не по рельсам» (было — null)
+        TrackStep Rails(bool ok, TrackStep st) { st.OffRails = !ok; return st; }
 
         if (d == Dir.Left)
         {
             if (s == S_TUN1) return To(S_NP, Dir.Left);
-            if (s == S_NP) return SW12.Plus ? To(S_1SP, Dir.Left, H) : null;           // остряки стрелки 1 не по ходу — взрез!
+            if (s == S_NP) return Rails(SW12.Plus, To(S_1SP, Dir.Left, H));           // остряки стрелки 1 не по ходу — взрез!
             if (s == S_1SP) return To(S_NU, Dir.Left);
             if (s == S_NU) return To(S_5BU, Dir.Left, P5);
             if (s == S_5BU) return To(S_3BU, Dir.Left, P3);
@@ -298,7 +300,7 @@ public class PostLayout
         {
             if (s == S_6BU) return To(S_4BU, Dir.Right, P4);
             if (s == S_4BU) return To(S_2BU, Dir.Right, P2);
-            if (s == S_2BU) return SW12.Plus ? To(S_23SP, Dir.Right, CH) : null;       // стрелка 2 не по ходу — взрез!
+            if (s == S_2BU) return Rails(SW12.Plus, To(S_23SP, Dir.Right, CH));       // стрелка 2 не по ходу — взрез!
             if (s == S_23SP) return SW34.Plus ? To(S_CHP, Dir.Right) : To(S_4SP, Dir.Right);
             if (s == S_CHP) return To(S_TUN2, Dir.Right);
             if (s == S_TUN2) return new TrackStep { Exit = true, ExitName = "тоннель (продолжение макета)", Dir = Dir.Right };

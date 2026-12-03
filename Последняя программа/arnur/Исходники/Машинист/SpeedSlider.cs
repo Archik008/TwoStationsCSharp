@@ -5,17 +5,31 @@ namespace DriverApp;
 
 // =====================================================================
 //  ПОЛЗУНОК СКОРОСТИ  [ДОБАВЛЕНО 03.12.2026]
-//  Задаёт скорость, с которой поедет локомотив машиниста (5…80 км/ч, шаг 5): станция двигает его по участкам
+//  Задаёт скорость, с которой поедет локомотив машиниста (0…80 км/ч, шаг 5): станция двигает его по участкам
 //  быстрее или медленнее (Core/TrainSim.cs, DriveKmh). Тянуть мышью, щёлкнуть по шкале, колесо мыши, стрелки
 //  клавиатуры. Значение уходит станции, когда ползунок отпустили (Changed). Крупная ручка — удобно и на сенсорном
 //  экране. Размер любой: всё рисуется от размера элемента.
+//  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] От 0 (было — от 5): 0 — локомотив стоит, хотя ход включён (Инструкция по
+//  сигнализации п. 2.24, 2.25 остановку не запрещает: «движение с готовностью остановиться»).
+//  [ДОБАВЛЕНО 03.12.2026, третья правка] С пультом скорость задаёт ручка POT2, а ползунок — ПРЕДЕЛ: Actual — скорость
+//  с ручки (не выше предела). Тогда крупно — скорость с ручки, дорожка закрашена до неё, ручка ползунка (с подписью
+//  «предел») — сам предел, его по-прежнему двигают мышью.
 // =====================================================================
 
 public class SpeedSlider : Control
 {
-    public const int Min = 5, Max = 80, Step = 5;
+    public const int Min = 0, Max = 80, Step = 5;   // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Min было 5
     int value = 40;
     bool drag;
+    int actual = -1;
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Скорость с ручки пульта (не выше Value — предела); −1 — пульта нет,
+    /// Value — сама скорость. [ИЗМЕНЕНО 03.12.2026, четвёртая правка] было «0 — пульта нет» (теперь 0 — скорость).</summary>
+    public int Actual
+    {
+        get => actual;
+        set { if (value == actual) return; actual = value; Invalidate(); }
+    }
 
     /// <summary>Скорость выбрана (ползунок отпустили, колесо, клавиши).</summary>
     public event Action<int> Changed;
@@ -115,7 +129,7 @@ public class SpeedSlider : Control
         using (var small = new Font("Segoe UI", Math.Max(6f, h * 0.20f), FontStyle.Regular, GraphicsUnit.Pixel))
         using (var fg = new SolidBrush(on ? Color.FromArgb(34, 38, 46) : Color.Gray))
         {
-            var num = value.ToString();
+            var num = (actual >= 0 ? actual : value).ToString();   // [ИЗМЕНЕНО 03.12.2026, третья правка] с пультом — скорость с ручки
             var ns = g.MeasureString(num, big);
             g.DrawString(num, big, fg, 0, h * 0.5f - ns.Height / 2);
             g.DrawString(StationApp.Core.L.T("км/ч"), small, fg, ns.Width - h * 0.06f, h * 0.5f - ns.Height / 2 + ns.Height * 0.52f);
@@ -126,8 +140,9 @@ public class SpeedSlider : Control
         using (var bg = new SolidBrush(Color.FromArgb(200, 205, 212)))
         using (var path = Pill(tr)) g.FillPath(bg, path);
         float x = XOf(value);
+        float xf = actual >= 0 ? XOf(Math.Min(actual, value)) : x;   // [ДОБАВЛЕНО 03.12.2026, третья правка] закрашено — до скорости с ручки
         using (var fill = new SolidBrush(accent))
-        using (var path = Pill(new RectangleF(tr.Left, tr.Top, Math.Max(tr.Height, x - tr.Left), tr.Height))) g.FillPath(fill, path);
+        using (var path = Pill(new RectangleF(tr.Left, tr.Top, Math.Max(tr.Height, xf - tr.Left), tr.Height))) g.FillPath(fill, path);
 
         // деления 20 / 40 / 60 / 80
         using (var tick = new Pen(Color.FromArgb(120, 125, 135), Math.Max(1f, h * 0.03f)))
@@ -148,6 +163,16 @@ public class SpeedSlider : Control
         using (var knob = new SolidBrush(Color.White)) g.FillEllipse(knob, x - kr, tr.Top + rr - kr, 2 * kr, 2 * kr);
         using (var edge = new Pen(Focused || drag ? Color.FromArgb(40, 110, 190) : accent, Math.Max(2f, h * 0.06f)))
             g.DrawEllipse(edge, x - kr, tr.Top + rr - kr, 2 * kr, 2 * kr);
+
+        // [ДОБАВЛЕНО 03.12.2026, третья правка] с пультом ручка ползунка — предел: подпись над ней
+        if (actual >= 0)
+            using (var lab = new Font("Segoe UI", Math.Max(6f, h * 0.17f), FontStyle.Bold, GraphicsUnit.Pixel))
+            using (var lb = new SolidBrush(Color.FromArgb(40, 110, 190)))
+            {
+                var s = StationApp.Core.L.T("предел");
+                var sz = g.MeasureString(s, lab);
+                g.DrawString(s, lab, lb, Math.Clamp(x - sz.Width / 2, tr.Left - kr, Width - sz.Width), -h * 0.03f);
+            }
     }
 
     static GraphicsPath Pill(RectangleF r)

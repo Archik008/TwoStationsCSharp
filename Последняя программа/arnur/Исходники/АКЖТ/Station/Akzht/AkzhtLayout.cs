@@ -371,6 +371,9 @@ public class AkzhtLayout
     public TrackStep Next(TrackSection s, Dir d)
     {
         TrackStep To(TrackSection x, Dir nd, RailSignal sig = null) => new() { Section = x, Dir = nd, Signal = sig };
+        // [ДОБАВЛЕНО 03.12.2026] въезд на стрелку с пошёрстного направления: ok — стрелка стоит на этот путь
+        // (иначе шаг «не по рельсам»: поезд стоит у светофора или перед стрелкой, проехать — только взрезом)
+        TrackStep Rails(bool ok, TrackStep st) { st.OffRails = !ok; return st; }
         bool p24 = SW2_4.Plus, p68 = SW6_8.Plus, p1012 = SW10_12.Plus, p14 = SW14.Plus, p16 = SW16.Plus,
              p17 = SW17.Plus, p19 = SW19.Plus, p57 = SW5_7.Plus, p1315 = SW13_15.Plus, p13 = SW1_3.Plus,
              p911 = SW9_11?.Plus ?? true;
@@ -378,7 +381,7 @@ public class AkzhtLayout
         if (d == Dir.Right)
         {
             if (s == CHU) return To(CH_M2, d, CH);
-            if (s == CH_M2) return p24 ? To(SP2, d, M2) : null;
+            if (s == CH_M2) return Rails(p24, To(SP2, d, M2));
             if (s == UA1) return To(SP4, d, M4);
             if (s == SP4) return p24 ? (p68 ? To(SP8, d) : null) : To(SP2, d);
             if (s == SP2) return To(SP6, d, M6);
@@ -386,17 +389,18 @@ public class AkzhtLayout
             if (s == SP14) return p14 ? To(P2T, d) : To(P4T, d);
             if (s == SP8) return To(SP10, d, M8);
             if (s == SP10) return p1012 ? To(P1T, d) : To(SP12, d);
-            if (s == P6T) return p1012 ? To(SP12, d, M10) : null;
+            if (s == P6T) return Rails(p1012, To(SP12, d, M10));
             if (s == SP12) return To(SP16, d);
             if (s == SP16) return p16 ? To(P3T, d) : To(P5T, d);
 
             // со станционного пути — всегда через выходной светофор: он откроется только по маршруту,
             // а маршрут сам поставит стрелки как надо
-            if (s == P1T) return To(SP5_13, d, CH1);
-            if (s == P2T) return To(SP19_7, d, CH2);
-            if (s == P4T) return To(SP19_7, d, CH4);
-            if (s == P3T) return To(SP17, d, CH3);
-            if (s == P5T) return To(SP17, d, CH5);
+            // [ИЗМЕНЕНО 03.12.2026] машинист в ручном режиме светофоры не смотрит — стрелки должны стоять на этот путь
+            if (s == P1T) return Rails(p1315 && p57, To(SP5_13, d, CH1));
+            if (s == P2T) return Rails(p19, To(SP19_7, d, CH2));
+            if (s == P4T) return Rails(!p19, To(SP19_7, d, CH4));
+            if (s == P3T) return Rails(p17, To(SP17, d, CH3));
+            if (s == P5T) return Rails(!p17, To(SP17, d, CH5));
             if (s == SP17) return To(SP15, d);
             if (s == SP15) return p1315 ? To(M7P, d) : To(SP5_13, d);
             if (s == M7P) return Depot ? (p911 ? To(SP9, d) : null) : new TrackStep { Buffer = true, Dir = d };
@@ -416,22 +420,23 @@ public class AkzhtLayout
         }
         else
         {
-            if (s == H_M1) return p911 && p13 ? To(SP3_11, d, M1) : null;
+            if (s == H_M1) return Rails(p911 && p13, To(SP3_11, d, M1));
             if (s == SP3_11) return To(SP5_13, d);
             if (s == SP5_13) return !p1315 ? To(SP15, d) : (p57 ? To(P1T, d) : To(SP19_7, d));
             if (s == SP15) return To(SP17, d);
             if (s == SP17) return p17 ? To(P3T, d) : To(P5T, d);
-            if (s == M7P) return p1315 ? To(SP15, d, M7) : null;
+            if (s == M7P) return Rails(p1315, To(SP15, d, M7));
             if (s == SP19_7) return p19 ? To(P2T, d) : To(P4T, d);
-            if (s == M5P) return p57 ? To(SP19_7, d, M5) : null;
+            if (s == M5P) return Rails(p57, To(SP19_7, d, M5));
             if (s == SP1) return p13 ? To(M5P, d) : To(SP3_11, d);
             if (s == UII) return To(SP1, d, M3);
 
-            if (s == P1T) return To(SP10, d, H1);
-            if (s == P2T) return To(SP14, d, H2);
-            if (s == P4T) return To(SP14, d, H4);
-            if (s == P3T) return To(SP16, d, H3);
-            if (s == P5T) return To(SP16, d, H5);
+            // [ИЗМЕНЕНО 03.12.2026] с пути — только если стрелки стоят на этот путь (было — при любых)
+            if (s == P1T) return Rails(p1012, To(SP10, d, H1));
+            if (s == P2T) return Rails(p14, To(SP14, d, H2));
+            if (s == P4T) return Rails(!p14, To(SP14, d, H4));
+            if (s == P3T) return Rails(p16, To(SP16, d, H3));
+            if (s == P5T) return Rails(!p16, To(SP16, d, H5));
             if (s == SP16) return To(SP12, d);
             if (s == SP12) return p1012 ? To(P6T, d) : To(SP10, d);
             if (s == P6T) return new TrackStep { Buffer = true, Dir = d };

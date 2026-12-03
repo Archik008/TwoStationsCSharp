@@ -273,6 +273,8 @@ public class AlgabasLayout
     {
         TrackStep To(TrackSection x, RailSignal sig = null) => new() { Section = x, Dir = d, Signal = sig };
         TrackStep Buffer() => new() { Buffer = true, Dir = d };
+        // [ДОБАВЛЕНО 03.12.2026] въезд на стрелку с пошёрстного направления: ok — стрелка стоит на этот путь
+        TrackStep Rails(bool ok, TrackStep st) { st.OffRails = !ok; return st; }
         bool p1 = SW1.Plus, p2 = SW2.Plus, p46 = SW46.Plus, p8 = SW8.Plus;
 
         if (d == Dir.Right)
@@ -281,14 +283,15 @@ public class AlgabasLayout
             if (s == B12) return To(CH_M2, CH);
             if (s == CH_M2) return To(SP24, M2);
             if (s == SP24) return !p2 ? To(P3) : p46 ? To(P1) : To(SP6);
-            if (s == M6T) return To(SP6, M6);
+            if (s == M6T) return Rails(p46, To(SP6, M6));   // [ИЗМЕНЕНО 03.12.2026] стрелка 6 — на тупик
             if (s == SP6) return To(SP8);
             if (s == SP8) return p8 ? To(P2) : To(P4);
             if (s == P2 || s == P4) return Buffer();
             // со станционного пути — всегда через маневровый светофор: он откроется только по маршруту,
             // а маршрут сам поставит стрелку 1 как надо
-            if (s == P1) return To(SP1, M8);
-            if (s == P3) return To(SP1, M10);
+            // [ИЗМЕНЕНО 03.12.2026] машинист в ручном режиме светофоры не смотрит — стрелка 1 должна стоять на этот путь
+            if (s == P1) return Rails(p1, To(SP1, M8));
+            if (s == P3) return Rails(!p1, To(SP1, M10));
             if (s == SP1) return To(VT);
             if (s == VT) return Buffer();
             return null;
@@ -298,10 +301,12 @@ public class AlgabasLayout
             if (s == VT) return To(SP1, M1);
             if (s == SP1) return p1 ? To(P1) : To(P3);
             // стрелка 2 стоит на путь 3 — с пути 1 и со съезда 4/6 к Ч не проехать (взрез), не едем
-            if (s == P1) return p2 ? To(SP24, H1) : null;
-            if (s == P2) return To(SP8, H2);
-            if (s == P4) return To(SP8, H4);
-            if (s == P3) return To(SP24, H3);
+            // [ИЗМЕНЕНО 03.12.2026] с пути — только если стрелки стоят на этот путь (было: с путей 2, 3, 4 — при любых;
+            // с пути 1 при стрелке 2 на путь 3 — null вместо «стоит у Н1»). С пути 1 — ещё и стрелка 4 на путь 1
+            if (s == P1) return Rails(p2 && p46, To(SP24, H1));
+            if (s == P2) return Rails(p8, To(SP8, H2));
+            if (s == P4) return Rails(!p8, To(SP8, H4));
+            if (s == P3) return Rails(!p2, To(SP24, H3));
             if (s == SP8) return To(SP6);
             if (s == SP6) return p46 ? To(M6T) : p2 ? To(SP24) : null;
             if (s == M6T) return Buffer();

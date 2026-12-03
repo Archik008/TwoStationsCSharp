@@ -26,6 +26,11 @@ namespace DriverApp;
 //  скорость локомотива (станция двигает его быстрее / медленнее). Кабина — по удобству: сверху слева — какой
 //  локомотив и режим (смотреть), посередине — спидометр, под ним — ход и ползунок, ниже — прицепка (руки),
 //  справа вверху — локомотивный светофор (на уровне глаз).
+//  [ДОБАВЛЕНО 03.12.2026, третья правка] С пультом скорость задаёт ручка POT2 (0…1023 → 0…80 км/ч), а ползунок —
+//  ПРЕДЕЛ (его ставят мышью, как раньше): станции уходит меньшее из двух — с ручки быстрее предела не поедет. Без
+//  пульта ползунок — сама скорость, как раньше.
+//  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Скорость — от 0 (было от 5): 0 — локомотив стоит, ход не сбрасывается
+//  (станция: DriveKmh = −1 → в списке kmh = −1, здесь — 0, LocoKmh).
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
@@ -125,12 +130,14 @@ public class DriverPanel : FlowLayoutPanel
         slider.Changed += v =>
         {
             if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
+            if (PotOn) { potSent = -1; SendPotSpeed(); return; }   // [ДОБАВЛЕНО 03.12.2026, третья правка] с пультом — предел
             sentKmh = v;
             sentAt = Environment.TickCount64;
             Send("d_speed", ("kmh", v));
         };
         tips.SetToolTip(slider, "Скорость локомотива, км/ч: тянуть мышью, колесо мыши или стрелки клавиатуры.\n" +
-                                "Поедет с ней по «Вперёд» / «Назад» (и уже едущий — сразу)");
+                                "Поедет с ней по «Вперёд» / «Назад» (и уже едущий — сразу)\n" +
+                                "С пультом скорость задаёт ручка POT2, а ползунок — предел: быстрее него не поедет");
         gDrive.Controls.Add(slider);
         var bUnc = new Button { Text = "Отцепить…", AutoSize = true, Margin = new Padding(2) };
         bUnc.Click += (_, _) => UncoupleMenu(bUnc);
@@ -269,7 +276,7 @@ public class DriverPanel : FlowLayoutPanel
         if (l != null && l.Drive)
         {
             // [ИЗМЕНЕНО 03.12.2026] задана ползунком — она
-            target = l.Kmh > 0 ? l.Kmh : (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));
+            target = l.Kmh != 0 ? LocoKmh(l) : (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));   // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] −1 — 0
             moveDir = l.Dir == l.Cab ? "вперёд ▶" : "◀ назад";
         }
         float dt = speedTimer.Interval / 1000f;
@@ -399,8 +406,11 @@ public class DriverPanel : FlowLayoutPanel
         // [ДОБАВЛЕНО 03.12.2026, вторая правка] ползунок: скорость локомотива (что прислала станция; только что
         // выбранное — 1,5 с не трогаем, пока станция не ответила); пока тянут — не трогаем
         slider.Enabled = l != null && (l.Driver.Length == 0 || l.Driver == Net.Me);
-        if (l != null && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)
-            slider.Value = l.Kmh > 0 ? l.Kmh : l.Consist.Count > 0 ? 25 : 40;
+        // [ИЗМЕНЕНО 03.12.2026, третья правка] с пультом ползунок — предел машиниста: со станции не подставляем
+        if (l != null && !PotOn && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)
+            slider.Value = l.Kmh != 0 ? LocoKmh(l) : l.Consist.Count > 0 ? 25 : 40;
+        slider.Actual = PotOn ? PotSpeed : -1;
+        SendPotSpeed();
         lblNo.Text = l == null ? "" : $"№{l.N}" + (l.IsLoco ? "" : L.T(" · поезд"));
         lblNo.Visible = l != null;
         if (l == null) { lblSel.Text = L.T("Локомотив не выбран."); return; }
@@ -493,6 +503,10 @@ public class DriverPanel : FlowLayoutPanel
     string want;               // что велит ручка: "fwd" | "back" | "stop"; null — пульт ещё ничего не велел
     DateTime wantSentAt;
     bool[] prevBtn = new bool[5];
+    // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
+    int potKmh, potSent = -1;
+    bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные POT2 пришли (potKmh теперь бывает 0)
+    long potSentAt;
     static string PultFile => Path.Combine(Settings.Dir, "пульт.txt");
 
     void AddPultUi()
@@ -589,6 +603,9 @@ public class DriverPanel : FlowLayoutPanel
     {
         pult?.Dispose();
         pult = null;
+        potKmh = 0;                // [ДОБАВЛЕНО 03.12.2026, третья правка] без пульта ползунок — снова сама скорость
+        potHave = false;
+        slider.Actual = -1;
         if (want is "fwd" or "back") { want = "stop"; SendMove(true); }
         want = null;
         ShowHandle(0);
@@ -620,10 +637,42 @@ public class DriverPanel : FlowLayoutPanel
             if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
         prevBtn = d.Buttons;
         ShowHandle(z);
+        // [ДОБАВЛЕНО 03.12.2026, третья правка] POT2 — скорость 0…80 км/ч (шаг 5), не выше предела-ползунка
+        double k = Math.Clamp(d.Pot2, 0, 1023) / 1023.0;
+        potKmh = Math.Clamp((int)Math.Round((SpeedSlider.Min + k * (SpeedSlider.Max - SpeedSlider.Min)) / SpeedSlider.Step) * SpeedSlider.Step,
+                            SpeedSlider.Min, SpeedSlider.Max);
+        potHave = true;
+        slider.Actual = PotSpeed;
+        SendPotSpeed();
         var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
         lblPult.Text = L.F("Ручка: {0} — диапазон {1} ({2})", d.Pot1, z, L.T(ZoneTitle(z))) + "\n" +
-                       L.F("POT2: {0} · нажаты: {1}", d.Pot2, pressed.Count > 0 ? string.Join(" ", pressed) : "—");
+                       // [ИЗМЕНЕНО 03.12.2026, третья правка] было «POT2: {0} · нажаты: {1}»
+                       L.F("POT2: {0} — скорость {1} км/ч (предел {2}) · нажаты: {3}", d.Pot2, PotSpeed, slider.Value,
+                           pressed.Count > 0 ? string.Join(" ", pressed) : "—");
         lblPult.ForeColor = Color.DarkGreen;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость (ручка POT2).</summary>
+    bool PotOn => pult != null && potHave;
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, четвёртая правка] Скорость, заданная машинистом, км/ч: станция присылает −1, когда
+    /// ползунок на 0 (0 у неё — «не задана»).</summary>
+    static int LocoKmh(Loco l) => Math.Max(0, l.Kmh);
+
+    /// <summary>Скорость с ручки, но не выше предела (ползунок).</summary>
+    int PotSpeed => Math.Min(potKmh, slider.Value);
+
+    /// <summary>Скорость с ручки — станции, для своего локомотива: ручку повернули — не чаще раза в 0,3 с; станция
+    /// едет не с той скоростью (взяли локомотив, выбрали другой) — раз в 1,5 с.</summary>
+    void SendPotSpeed()
+    {
+        if (!PotOn || Selected() is not { } l || l.Driver != Net.Me) return;
+        int v = PotSpeed;
+        long now = Environment.TickCount64;
+        if (v != potSent ? now - potSentAt < 300 : LocoKmh(l) == v || now - potSentAt < 1500) return;
+        potSent = v;
+        potSentAt = sentAt = now;
+        Send("d_speed", ("kmh", v));
     }
 
     /// <summary>Ход по ручке контроллера. force — сразу (ручку повернули); иначе — только если локомотив ведёт

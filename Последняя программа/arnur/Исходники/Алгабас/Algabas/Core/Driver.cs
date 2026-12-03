@@ -24,6 +24,7 @@ namespace StationApp.Core;
 //                        ([ИЗМЕНЕНО 02.12.2026] было kind: freight | passenger — совпадало с полем kind команды)
 //                        d_shunt {train, shunting, tag}  [ДОБАВЛЕНО 03.12.2026] режим: маневровый / поездной (на стоянке)
 //                        d_speed {train, kmh, tag}       [ДОБАВЛЕНО 03.12.2026] скорость ползунка, 5…80 км/ч
+//                                                         [ИЗМЕНЕНО 03.12.2026, четвёртая правка] 0…80: 0 — стоит (DriveKmh = −1)
 //                        → s_result {tag, ok, reason}
 //  [ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (АЛС) в списке: als — g зелёный, y жёлтый, ry красный с жёлтым,
 //  r красный, w белый; sig, asp — светофор впереди и его показание (Правила сигнализации п. 2.24, РУ-30-80).
@@ -112,7 +113,7 @@ public static class Driver
             loco = Shunting.IsLoco(t), wagons = t.Wagons, step = sim.StepSeconds,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
             cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
             als = Als(t, out var sig), sig = sig?.Label ?? "", asp = sig == null ? "" : AspectInfo.Short(sig.Aspect),   // [ДОБАВЛЕНО 03.12.2026]
-            kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
+            kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана, −1 — ползунок на 0)
             // поезд, поставленный ДСП: прицепить вагоны рядом / отцепить — когда стоит (Shunting.Couple / Uncouple сами проверят)
             couple = Shunting.IsLoco(t) ? Shunting.CanCouple(t) || Shunting.CanAttach(t) : Shunting.Standing(t),
             uncouple = Shunting.IsLoco(t) ? Shunting.CanUncouple(t) : t.Consist.Count > 0 && Shunting.Standing(t),
@@ -152,7 +153,7 @@ public static class Driver
         if (t.Driver.Length > 0 && t.Driver != from) return $"локомотив №{n} ведёт другой машинист";
         if (kind == "d_release")
         {
-            if (t.Driver == from) { t.Driver = ""; t.Drive = false; Say($"машинист отпустил локомотив №{n}"); }
+            if (t.Driver == from) { t.Driver = ""; t.Drive = false; t.ManualWhy = ""; Say($"машинист отпустил локомотив №{n}"); }
             return "";
         }
         if (!Manual) return "ручное управление выключено — включает ДНЦ (или «Параметры» станции)";
@@ -173,6 +174,7 @@ public static class Driver
                         if (t.Dir != want) sim.Reverse(t);
                         t.StopOrder = false;
                         t.Waiting = "";
+                        t.ManualWhy = "";   // [ДОБАВЛЕНО 03.12.2026] тронул — причина прошлой остановки уже не та
                         t.Drive = true;
                         break;
                     default:
@@ -200,7 +202,8 @@ public static class Driver
                 break;
             }
             case "d_speed":   // [ДОБАВЛЕНО 03.12.2026] скорость — ползунок машиниста
-                t.DriveKmh = Math.Clamp(Int(d, "kmh"), 5, 80);
+                // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] до 0 (было — от 5): 0 — локомотив стоит (−1, см. TrainSim)
+                t.DriveKmh = Int(d, "kmh") <= 0 ? -1 : Math.Clamp(Int(d, "kmh"), 5, 80);
                 break;
             case "d_remove":
                 err = Shunting.RemoveWagonFromLoco(t, d.TryGetProperty("index", out var ie) && ie.TryGetInt32(out var iv) ? iv : -1);

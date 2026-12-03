@@ -22,6 +22,11 @@ public class TrackStep
     public bool Exit;                  // поезд уходит со схемы (на соседнюю станцию)
     public string ExitName = "";
     public bool Buffer;                // упор тупика
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Стрелка с пошёрстного направления стоит не по ходу: по рельсам на участок не
+    /// въехать. Шаг есть (перед закрытым светофором поезд стоит у светофора, как раньше), но проехать границу нельзя —
+    /// только взрезом (поезд по маршруту, отказ тормозов). Было: машинист в ручном режиме (светофоры не смотрит)
+    /// заезжал на стрелку, стоящую на другой путь, — «не по рельсам».</summary>
+    public bool OffRails;
 }
 
 /// <summary>Топология схемы: следующий шаг или null (дальше хода нет — стрелка не так).</summary>
@@ -91,6 +96,10 @@ public class VirtualTrain
     /// на сервере, пусто — никто), едет ли (до «Стоп» или препятствия), куда смотрит кабина («вперёд» — туда).</summary>
     public string Driver = "";
     public bool Drive;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Почему локомотив машиниста встал сам (стрелка не по ходу, вагоны, упор…): эта
+    /// причина и остаётся в Waiting, пока машинист снова не тронет. Было — сразу «ждёт машиниста», и машинист не
+    /// видел, почему встал. "" — встал по «Стоп» (или едет).</summary>
+    public string ManualWhy = "";
     public Dir Cab;
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
     /// режиме его, как и локомотив, ведёт машинист.</summary>
@@ -99,7 +108,9 @@ public class VirtualTrain
     /// с запрещающим показанием — на локомотивном красный, пока не проедет следующий поездной светофор.</summary>
     public bool AlsRed;
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Скорость, которую задал машинист ползунком, км/ч (0 — не задана: участок за
-    /// StepSeconds, как раньше). 40 км/ч — участок за StepSeconds, 80 — вдвое быстрее, 20 — вдвое медленнее.</summary>
+    /// StepSeconds, как раньше). 40 км/ч — участок за StepSeconds, 80 — вдвое быстрее, 20 — вдвое медленнее.
+    /// [ДОБАВЛЕНО 03.12.2026, четвёртая правка] −1 — машинист опустил ползунок до 0: локомотив стоит, ход («Вперёд» /
+    /// «Назад») не сбрасывается — прибавит скорость, и поедет. Не 0: 0 — «не задана» (и у станций прежних версий).</summary>
     public int DriveKmh;
 }
 
@@ -345,7 +356,14 @@ public class TrainSim
                 {
                     t.Timer = 0;
                     Wait(t, t.StopOrder ? $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи"
+                                        : t.ManualWhy.Length > 0 ? t.ManualWhy   // [ДОБАВЛЕНО 03.12.2026]
                                         : $"стоит на {t.Head?.Label}: ручное управление — ждёт машиниста");
+                    continue;
+                }
+                if (t.DriveKmh < 0)   // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] скорость 0 — стоит с включённым ходом
+                {
+                    t.Timer = 0;
+                    Wait(t, $"стоит на {t.Head?.Label}: скорость 0 км/ч");
                     continue;
                 }
                 t.Timer += dt;
@@ -353,7 +371,7 @@ public class TrainSim
                 t.Timer = 0;
                 var before = t.Head;
                 Advance(t);
-                if (!t.Leaving && t.Head == before) t.Drive = false;   // препятствие — встал; машинисту снова «Вперёд» / «Назад»
+                if (!t.Leaving && t.Head == before) { t.Drive = false; t.ManualWhy = t.Waiting; }   // препятствие — встал; машинисту снова «Вперёд» / «Назад»
                 continue;
             }
             if (t.StopOrder && !t.Leaving)   // [ДОБАВЛЕНО 23.10.2026, этап 4] «Остановка» по радиосвязи
@@ -423,6 +441,20 @@ public class TrainSim
             if (why != null)
             {
                 Wait(t, why);
+                return;
+            }
+        }
+
+        // [ДОБАВЛЕНО 03.12.2026] стрелка за границей стоит не по ходу (на другой путь): по рельсам не въехать.
+        // Взрез — как раньше (поезд по маршруту, отказ тормозов), иначе стоит перед стрелкой.
+        if (step.OffRails)
+        {
+            var wrong = WrongSwitch(head, t.Dir);
+            if (TryCut(t, head) is { } cut2) step = cut2;
+            else
+            {
+                Wait(t, wrong != null ? $"стоит на {head.Label}: стрелка {wrong.Label} стоит не по ходу — переведите её"
+                                      : $"стоит на {head.Label}: дальше хода нет (стрелка не по маршруту)");
                 return;
             }
         }
@@ -497,6 +529,7 @@ public class TrainSim
         if (step.Signal != null && step.Signal.Dir == t.Dir && !step.Signal.IsShuntOnly)
             t.AlsRed = !t.Shunting && Driver.AlsCode(step.Signal.Aspect) == "ry";
         t.Waiting = "";
+        t.ManualWhy = "";   // [ДОБАВЛЕНО 03.12.2026]
         t.Dir = step.Dir;
         t.Cells.Insert(0, nextSec);
         nextSec.TrainCount++;
@@ -571,10 +604,23 @@ public class TrainSim
             sw.Plus = !sw.Plus;
             var s2 = next(head, t.Dir);
             sw.Plus = !sw.Plus;
-            if (s2?.Section == null || !sw.Sections.Contains(s2.Section)) continue;
+            if (s2?.Section == null || s2.OffRails || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
             il.CutSwitch(sw, t);
             cutBy[t] = sw;
             return next(head, t.Dir);
+        }
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Какая стрелка стоит не по ходу (переведи её — и путь по рельсам есть); null — не нашли.</summary>
+    RailSwitch WrongSwitch(TrackSection head, Dir dir)
+    {
+        foreach (var sw in il.Switches.Values)
+        {
+            sw.Plus = !sw.Plus;
+            var s2 = next(head, dir);
+            sw.Plus = !sw.Plus;
+            if (s2?.Section != null && !s2.OffRails && sw.Sections.Contains(s2.Section)) return sw;
         }
         return null;
     }
