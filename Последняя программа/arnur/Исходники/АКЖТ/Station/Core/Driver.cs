@@ -1,0 +1,221 @@
+using System.Text.Json;
+
+namespace StationApp.Core;
+
+// =====================================================================
+//  МАШИНИСТ: РУЧНОЕ УПРАВЛЕНИЕ ЛОКОМОТИВАМИ  [ДОБАВЛЕНО 01.12.2026]
+//  Файл ОДИНАКОВЫЙ в программах АКЖТ и Алгабаса («Станция по схеме» берёт его у Алгабаса).
+//
+//  Ручной режим (TrainSim.ManualLocos) включает ДНЦ для всех станций (d_mode) или «Параметры» станции.
+//  В нём локомотивы (маневровые и поезда категории «локомотив») и поезда, поставленные ДСП вручную
+//  (TrainSim.Drivable, [ИЗМЕНЕНО 01.12.2026]), ведёт машинист из программы
+//  «Машинист»: сами не трогаются, светофоры не проверяют, могут уйти на перегон и к соседу; встают у препятствия
+//  (упор, занятый участок, стрелка не по ходу). Поезда по расписанию и виртуальные — как раньше, по сигналам.
+//  Машинистов несколько: у каждого своё имя на сервере "drv-…"; локомотив, который ведёт один, другим не даётся.
+//
+//  ДНЦ → станция:        d_mode {manual}
+//  Машинист → станция:   t_info, t_scheme              — как у ДНЦ (лента схем) → s_info, s_scheme
+//                        d_list {}                     → s_drv_list {station, manual, locos:[…]}
+//                        d_take / d_release {train, tag}
+//                        d_move {train, dir: fwd | back | stop, tag}
+//                        d_couple {train, tag}          прицепиться к вагонам рядом или прицепить вагоны к поезду
+//                        d_uncouple {train, index, tag} отцепить с вагона index (0 — от локомотива)
+//                        d_add {train, wagon: freight | passenger, tag}, d_remove {train, index, tag}
+//                        ([ИЗМЕНЕНО 02.12.2026] было kind: freight | passenger — совпадало с полем kind команды)
+//                        d_shunt {train, shunting, tag}  [ДОБАВЛЕНО 03.12.2026] режим: маневровый / поездной (на стоянке)
+//                        d_speed {train, kmh, tag}       [ДОБАВЛЕНО 03.12.2026] скорость ползунка, 5…80 км/ч
+//                        → s_result {tag, ok, reason}
+//  [ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (АЛС) в списке: als — g зелёный, y жёлтый, ry красный с жёлтым,
+//  r красный, w белый; sig, asp — светофор впереди и его показание (Правила сигнализации п. 2.24, РУ-30-80).
+//  При уходе к соседу машинист, ход и кабина едут в паспорте поезда (Core/Radio.cs) — ведёт дальше там.
+// =====================================================================
+
+public static class Driver
+{
+    public const string Prefix = "drv-";
+    static Interlocking il;
+    static TrainSim sim;
+    public static event Action Changed;
+
+    public static void Init(Interlocking interlocking, TrainSim trains)
+    {
+        il = interlocking;
+        sim = trains;
+        sim.ManualLocos = StationApp.Ui.UiSettings.ManualDrive;
+        DispatchLink.EventReceived += OnEvent;
+    }
+
+    public static bool Manual => sim?.ManualLocos == true;
+
+    /// <summary>Включить / выключить ручной режим (by — кто: ДНЦ, «Параметры»).</summary>
+    public static void SetManual(bool on, string by)
+    {
+        if (sim == null) return;
+        StationApp.Ui.UiSettings.SetManualDrive(on);
+        if (sim.ManualLocos == on) return;
+        sim.ManualLocos = on;
+        foreach (var t in sim.Trains) t.Drive = false;
+        il.Say($"Управление локомотивами: {(on ? "ручное — ведёт машинист" : "по сигналам")} ({by})", LogKind.Train);
+        Training.Note($"Управление локомотивами: {(on ? "ручное" : "по сигналам")} ({by})");
+        il.NotifyChanged();
+        Changed?.Invoke();
+    }
+
+    static void OnEvent(string from, JsonElement d)
+    {
+        string kind = Str(d, "kind");
+        if (from == Training.AdminId && kind == "d_mode") { SetManual(Bool(d, "manual"), "ДНЦ"); return; }
+        if (!from.StartsWith(Prefix)) return;
+        try
+        {
+            switch (kind)
+            {
+                case "t_info":
+                {
+                    var info = Training.AdminInfo?.Invoke(d);
+                    if (info == null) return;
+                    info["kind"] = "s_info";
+                    info["control"] = false;
+                    Reply(from, info);
+                    return;
+                }
+                case "t_scheme":
+                    if (Training.RenderScheme?.Invoke(d) is { } r)
+                        Reply(from, new { kind = "s_scheme", name = Str(d, "name"), png = r.png, w = r.w, h = r.h, k = r.k, tag = Str(d, "tag") });
+                    return;
+                case "d_list":
+                    Reply(from, List());
+                    return;
+                default:
+                    if (Command(from, kind, d) is { } why)
+                        Reply(from, new { kind = "s_result", tag = Str(d, "tag"), ok = why.Length == 0, reason = why });
+                    return;
+            }
+        }
+        catch (Exception ex) { il.Say("Ошибка команды машиниста: " + ex.Message, LogKind.Refuse); }
+    }
+
+    static void Reply(string to, object data)
+    {
+        if (DispatchLink.IsConnected) DispatchLink.SendEvent(to, data);
+    }
+
+    /// <summary>Локомотивы станции для машиниста.</summary>
+    static object List() => new
+    {
+        kind = "s_drv_list",
+        station = DispatchLink.StationName,
+        manual = Manual,
+        locos = sim.Trains.Where(t => !t.Leaving && TrainSim.Drivable(t)).OrderBy(t => t.Number).Select(t => new
+        {
+            n = t.Number, sec = t.Head?.Label ?? "", cat = t.Category, sh = t.Shunting, dir = t.Dir.ToString(),
+            loco = Shunting.IsLoco(t), wagons = t.Wagons, step = sim.StepSeconds,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
+            cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
+            als = Als(t, out var sig), sig = sig?.Label ?? "", asp = sig == null ? "" : AspectInfo.Short(sig.Aspect),   // [ДОБАВЛЕНО 03.12.2026]
+            kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
+            // поезд, поставленный ДСП: прицепить вагоны рядом / отцепить — когда стоит (Shunting.Couple / Uncouple сами проверят)
+            couple = Shunting.IsLoco(t) ? Shunting.CanCouple(t) || Shunting.CanAttach(t) : Shunting.Standing(t),
+            uncouple = Shunting.IsLoco(t) ? Shunting.CanUncouple(t) : t.Consist.Count > 0 && Shunting.Standing(t),
+            consist = t.Consist.Select(w => new { n = w.Number, k = Shunting.KindTitle(w.Kind), p = Shunting.IsPassenger(w) }).ToList(),
+        }).ToList(),
+    };
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Показание локомотивного светофора (Правила сигнализации п. 2.24):
+    /// поездной режим — по ближайшему поездному светофору впереди: зелёный (и жёлтый мигающий) → зелёный, жёлтый или два
+    /// жёлтых → жёлтый, запрещающий → красный с жёлтым; проехал запрещающий → красный; впереди светофора нет → белый.
+    /// Маневровый — белый: показания путевых светофоров не передаются, машинист едет по маневровым светофорам
+    /// (sig — ближайший впереди, любой).</summary>
+    static string Als(VirtualTrain t, out RailSignal sig)
+    {
+        sig = sim.SignalAhead(t, !t.Shunting);
+        if (t.Shunting) return "w";
+        if (t.AlsRed) return "r";
+        return sig == null ? "w" : AlsCode(sig.Aspect);
+    }
+
+    /// <summary>Огонь локомотивного светофора для показания путевого: g, y, ry (по имени — у Алгабаса огней больше).</summary>
+    public static string AlsCode(Aspect a) => a.ToString() switch
+    {
+        "Green" or "YellowBlink" or "GreenBlink" or "GreenBlinkYellow" or "YellowGreen" => "g",
+        "Yellow" or "TwoYellow" or "TwoYellowTopBlink" => "y",
+        _ => "ry",
+    };
+
+    /// <summary>Команда машиниста: "" — выполнено, иначе причина; null — не команда машиниста.</summary>
+    static string Command(string from, string kind, JsonElement d)
+    {
+        if (!kind.StartsWith("d_")) return null;
+        int n = Int(d, "train");
+        var t = sim.Find(n);
+        if (t == null) return $"локомотива №{n} нет на станции {DispatchLink.StationName}";
+        if (!TrainSim.Drivable(t)) return $"№{n} — поезд по расписанию: его ведут по сигналам";   // [ИЗМЕНЕНО 01.12.2026]
+        if (t.Driver.Length > 0 && t.Driver != from) return $"локомотив №{n} ведёт другой машинист";
+        if (kind == "d_release")
+        {
+            if (t.Driver == from) { t.Driver = ""; t.Drive = false; Say($"машинист отпустил локомотив №{n}"); }
+            return "";
+        }
+        if (!Manual) return "ручное управление выключено — включает ДНЦ (или «Параметры» станции)";
+        if (t.Driver.Length == 0) { t.Driver = from; t.Cab = t.Dir; Say($"машинист взял локомотив №{n} на {t.Head?.Label}"); }
+        string err = null;
+        switch (kind)
+        {
+            case "d_take":
+                break;
+            case "d_move":
+                switch (Str(d, "dir"))
+                {
+                    case "stop":
+                        t.Drive = false;
+                        break;
+                    case var dir and ("fwd" or "back"):
+                        var want = dir == "fwd" ? t.Cab : (t.Cab == Dir.Right ? Dir.Left : Dir.Right);
+                        if (t.Dir != want) sim.Reverse(t);
+                        t.StopOrder = false;
+                        t.Waiting = "";
+                        t.Drive = true;
+                        break;
+                    default:
+                        return "неизвестное направление";
+                }
+                break;
+            case "d_couple":
+                err = Shunting.CanAttach(t) ? Shunting.AttachToTrain(t) : Shunting.Couple(t);
+                if (err == null) t.Drive = false;
+                break;
+            case "d_uncouple":
+                err = Shunting.Uncouple(t, Int(d, "index"));
+                break;
+            case "d_add":
+                err = Shunting.AddWagonToLoco(t, Str(d, "wagon") == "passenger");   // [ИЗМЕНЕНО 02.12.2026] было "kind"
+                break;
+            case "d_shunt":   // [ДОБАВЛЕНО 03.12.2026] режим маневровый / поездной — машинист, на стоянке
+            {
+                bool on = Bool(d, "shunting");
+                if (t.Shunting == on) break;
+                if (t.Drive) return "режим меняют на стоянке — сначала «Стоп»";
+                // локомотив, не поставленный ДСП, в поездном режиме остаётся у машиниста (TrainSim.Drivable)
+                if (!on && t.Category != "локомотив") t.Placed = true;
+                sim.SetShunting(t, on);
+                break;
+            }
+            case "d_speed":   // [ДОБАВЛЕНО 03.12.2026] скорость — ползунок машиниста
+                t.DriveKmh = Math.Clamp(Int(d, "kmh"), 5, 80);
+                break;
+            case "d_remove":
+                err = Shunting.RemoveWagonFromLoco(t, d.TryGetProperty("index", out var ie) && ie.TryGetInt32(out var iv) ? iv : -1);
+                break;
+            default:
+                return null;
+        }
+        il.NotifyChanged();
+        Changed?.Invoke();
+        return err ?? "";
+    }
+
+    static void Say(string m) => il.Say("Машинист: " + m, LogKind.Train);
+
+    static string Str(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+    static bool Bool(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.True;
+    static int Int(JsonElement e, string n) => e.TryGetProperty(n, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var x) ? x : 0;
+}

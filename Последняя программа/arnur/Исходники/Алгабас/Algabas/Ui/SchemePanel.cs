@@ -260,6 +260,7 @@ class RailSchemePanel : Panel
         RadioUi.DrawRestrictions(g, G.Pieces.Select(p => (p.SectionId, p.Pts)), IL);   // [ДОБАВЛЕНО 23.10.2026, этап 4] предупреждения, «окна»
         ShuntUi.DrawPnp(g, G.Pieces.Select(p => (p.SectionId, p.Pts)), fSmallBold);   // [ДОБАВЛЕНО 23.10.2026, этап 7] ПНП и его лампы
         DrawBrakes(g);              // [ДОБАВЛЕНО 12.11.2026] тормозные позиции горки (только «Станция по схеме»)
+        DrawSignsAndSwitchInds(g);  // [ДОБАВЛЕНО 20.11.2026] знаки у пути и стрелочные указатели (только «Станция по схеме»)
         DrawJointsAndBuffers(g);
         DrawTunnelsFront(g);
         DrawSwitchLabels(g);
@@ -421,14 +422,15 @@ class RailSchemePanel : Panel
 
     // ---------------------- пути ----------------------
     // [ИЗМЕНЕНО 20.10.2026] setting — маршрут устанавливается, светофор ещё не открылся: мигает (как в Python TrainSt)
-    Color PieceColor(TrackPiece p, out bool releasing, out bool setting)
+    // [ИЗМЕНЕНО 30.11.2026] ignoreOcc — цвет без занятости (подсекции: свободная часть участка), как у АКЖТ
+    Color PieceColor(TrackPiece p, out bool releasing, out bool setting, bool ignoreOcc = false)
     {
         releasing = false;
         setting = false;
         var sec = IL.Sections[p.SectionId];
         if (TargetBlink && targetSecs.Contains(p.SectionId)) return TargetColor;   // [23.11.2026] путь назначения — можно кликнуть
         if (DraftSections != null && DraftSections.Contains(p.SectionId)) return RouteColor;   // [ДОБАВЛЕНО 13.11.2026] черновик маршрута
-        if (sec.Occupied) return OccColor;
+        if (sec.Occupied && !ignoreOcc) return OccColor;
         foreach (var r in IL.ActiveRoutes)
         {
             if (!r.Pieces.Contains(p.Id)) continue;
@@ -502,6 +504,9 @@ class RailSchemePanel : Panel
 
             if (p.SwitchId == null)
             {
+                // [ДОБАВЛЕНО 30.11.2026] подсекции: локомотив и вагоны заняли участок не целиком — красным только их часть
+                if (col == OccColor && ShuntUi.DrawPartOccupied(g, G, p, IL.Sections[p.SectionId],
+                                                               PieceColor(p, out _, out _, ignoreOcc: true), OccColor, 5f)) continue;
                 using var pen = new Pen(col, 5f);
                 g.DrawLines(pen, p.Pts);
                 continue;
@@ -872,13 +877,59 @@ class RailSchemePanel : Panel
 
     float Step => Simple ? SimpleLampStep : LampStep;
 
+    // ---- [ДОБАВЛЕНО 20.11.2026] головки и «окно» на мачте (маршрутный указатель, зелёная полоса) — как в конструкторе станций:
+    // окно между пригласительным (лунно-белый у кронштейна) и основными огнями, без пригласительного — у кронштейна ----
+    const float HeadGap = 6f, IndBox = 16f, StripW = 6f;
+
+    // [ИЗМЕНЕНО 20.11.2026] в окне первым (у кронштейна, под огнями) — световой указатель «Н» горочного и ПГ
+    // (РУ-30-80 листы 45–46: «Г ⊢□◎○●⊘»), и в упрощённом режиме; полос — одна или две. У Алгабаса и АКЖТ этого нет — без изменений.
+    static int Strips(RailSignal s) => s.Strip ? Math.Max(1, s.StripCount) : 0;
+
+    float SlotW(RailSignal s)
+    {
+        float w = s.Indicator ? 2 + IndBox : 0;
+        if (!Simple) w += (s.RouteInd && !s.RouteIndOwnMast ? 2 + IndBox : 0) + Strips(s) * (2 + StripW);
+        return w > 0 ? w + 4 : 0;
+    }
+
+    /// <summary>Перед какой лампой (от кронштейна) окно на мачте; -1 — окна нет.</summary>
+    int SlotAt(RailSignal s)
+    {
+        if (SlotW(s) == 0) return -1;
+        if (Simple || s.Indicator) return 0;
+        int n = s.Lamps.Length;
+        bool inv = s.Kind == SignalKind.Controlled && !s.IsShuntOnly && n >= 3 && s.Lamps[n - 1] == "white";
+        int at = inv ? 1 : 0;
+        if (s.Heads != null && at > 0)
+        {
+            int acc = 0;
+            foreach (var p in s.Heads) { acc += p; if (acc >= at && acc < n) { at = acc; break; } }
+        }
+        return at;
+    }
+
+    /// <summary>Смещение i-й лампы (от кронштейна) от первой вдоль ряда: шаг, промежутки между головками, окно.</summary>
+    float LampAlong(RailSignal s, int i)
+    {
+        if (Simple) return i * SimpleLampStep + (SlotAt(s) == 0 ? SlotW(s) : 0);    // [20.11.2026] окно с «Н» у кронштейна
+        float o = i * LampStep;
+        if (s.Heads != null)
+        {
+            int acc = 0;
+            foreach (var p in s.Heads) { acc += p; if (acc <= i && acc < s.Lamps.Length) o += HeadGap; }
+        }
+        int slot = SlotAt(s);
+        if (slot >= 0 && i >= slot) o += SlotW(s);
+        return o;
+    }
+
     RectangleF SignalRect(SignalGeom sg)
     {
         var s = IL.Signals[sg.SignalId];
         var (l0, dir, y) = LampBase(sg);
         int n = DrawnLamps(s);
         float r = Simple ? SimpleLampR : LampR;
-        float x1 = l0.X - dir * r, x2 = l0.X + dir * ((n - 1) * Step + r);
+        float x1 = l0.X - dir * r, x2 = l0.X + dir * (LampAlong(s, n - 1) + r);
         float left = Math.Min(x1, x2) - 4, right = Math.Max(x1, x2) + 4;
         float top = sg.Above ? y - 36 : y - LampR - 4;
         float bottom = sg.Above ? y + LampR + 4 : y + 36;
@@ -907,6 +958,8 @@ class RailSchemePanel : Panel
             g.DrawLine(sp, sg.Foot.X, y, l0.X - dir * LampR, y);
         }
 
+        // [20.11.2026] в упрощённом режиме маневровый — по-прежнему одна лампа (головки видны в обычном режиме)
+        int slot = SlotAt(s);
         if (Simple)
         {
             Color c = LampOffSimple;
@@ -914,13 +967,17 @@ class RailSchemePanel : Panel
             {
                 case Aspect.Red: case Aspect.Invite: case Aspect.RedBack: c = LampColor(s.Has("red") ? "red" : "blue"); break;
                 case Aspect.Green: case Aspect.YellowGreen: c = LampColor("green"); break;
+                case Aspect.GreenBlinkYellow: case Aspect.GreenBlink: c = Blink ? LampColor("green") : LampOffSimple; break;    // [23.11.2026]
                 case Aspect.Yellow: case Aspect.TwoYellow: c = LampColor("yellow"); break;
                 case Aspect.YellowBlink: case Aspect.TwoYellowTopBlink: c = Blink ? LampColor("yellow") : LampOffSimple; break;
                 case Aspect.White: c = LampColor("white"); break;
                 case Aspect.Blue: c = LampColor("blue"); break;
             }
             if (IL.TestMode) c = Color.White;
-            Lamp(g, l0, c, SimpleLampR);
+            // [20.11.2026] окно с «Н» у кронштейна — лампы сдвинуты на LampAlong; мачта через окно
+            if (slot >= 0)
+                using (var mp = new Pen(Color.White, 2f)) g.DrawLine(mp, l0.X - dir * LampR, y, l0.X + dir * LampAlong(s, 0), y);
+            Lamp(g, new PointF(l0.X + dir * LampAlong(s, 0), y), c, SimpleLampR);
 
             if (DrawnLamps(s) == 2)
             {
@@ -933,33 +990,84 @@ class RailSchemePanel : Panel
                     _ => LampOffSimple
                 };
                 if (IL.TestMode) c2 = Color.White;
-                Lamp(g, new PointF(l0.X + dir * SimpleLampStep, y), c2, SimpleLampR);
+                Lamp(g, new PointF(l0.X + dir * LampAlong(s, 1), y), c2, SimpleLampR);
             }
             else if (s.Aspect == Aspect.Invite && Blink)
-                Lamp(g, new PointF(l0.X + dir * SimpleLampStep, y), LampColor("white"), 5f);
+                Lamp(g, new PointF(l0.X + dir * LampAlong(s, 1), y), LampColor("white"), 5f);
         }
         else
         {
-            // Lamps перечислены сверху вниз по мачте; на схеме нижняя лампа ближе всего к кронштейну
-            for (int i = 0; i < s.Lamps.Length; i++)
+            int nL = s.Lamps.Length;
+            float lr = LampR;
+            // [ДОБАВЛЕНО 20.11.2026] мачта через промежутки между головками и окно — головки не «висят» в воздухе
+            if (s.Heads != null || slot >= 0)
+                using (var mp = new Pen(Color.White, 2f)) g.DrawLine(mp, l0.X - dir * LampR, y, l0.X + dir * LampAlong(s, nL - 1), y);
+            // [ДОБАВЛЕНО 20.11.2026] головки: скруглённый корпус у каждой группы; пригласительный отдельно — маленький
+            bool smallInv = s.Heads is { Length: > 1 } && s.Heads[0] == 1 && nL >= 3 && s.Lamps[nL - 1] == "white" && s.Kind == SignalKind.Controlled;
+            if (s.Heads != null)
             {
-                var name = s.Lamps[s.Lamps.Length - 1 - i];
+                using var hb = new SolidBrush(Color.FromArgb(30, 34, 33));
+                int i0 = 0;
+                foreach (var p in s.Heads)
+                {
+                    float a0 = l0.X + dir * LampAlong(s, i0), a1 = l0.X + dir * LampAlong(s, i0 + p - 1);
+                    float pad = smallInv && i0 == 0 ? lr * 0.95f : lr + 2.5f;
+                    float hx0 = Math.Min(a0, a1) - pad, hx1 = Math.Max(a0, a1) + pad, hh = 2 * pad;
+                    using var path = new GraphicsPath();
+                    path.AddArc(hx0, y - pad, hh, hh, 90, 180);
+                    path.AddArc(hx1 - hh, y - pad, hh, hh, 270, 180);
+                    path.CloseFigure();
+                    g.FillPath(hb, path);
+                    i0 += p;
+                }
+            }
+            // Lamps перечислены сверху вниз по мачте; на схеме нижняя лампа ближе всего к кронштейну
+            for (int i = 0; i < nL; i++)
+            {
+                var name = s.Lamps[nL - 1 - i];
                 bool on = IL.TestMode || s.IsLampOn(name, Blink);
-                Lamp(g, new PointF(l0.X + dir * i * LampStep, y), on ? LampColor(name) : LampOff, LampR);
+                Lamp(g, new PointF(l0.X + dir * LampAlong(s, i), y), on ? LampColor(name) : LampOff, smallInv && i == 0 ? lr * 0.75f : lr);
             }
         }
-        // [ДОБАВЛЕНО 13.11.2026] горочный и его повторитель: световой указатель за огнями, при осаживании горит «Н»
-        if (s.Indicator)
+        // [ДОБАВЛЕНО 20.11.2026] окно на мачте у кронштейна или над пригласительным: указатель «Н» горочного / ПГ, маршрутный
+        // указатель, затем зелёные полосы (поперёк ряда огней); в упрощённом режиме — только «Н»
+        if (slot >= 0)
         {
-            int nl = Simple ? DrawnLamps(s) : s.Lamps.Length;
-            float step = Simple ? SimpleLampStep : LampStep, rr = Simple ? SimpleLampR : LampR;
-            var ic = new PointF(l0.X + dir * ((nl - 1) * step + rr + 11), y);
-            var box = new RectangleF(ic.X - 8, ic.Y - 8, 16, 16);
-            using (var bb = new SolidBrush(Color.FromArgb(25, 25, 25))) g.FillRectangle(bb, box);
-            using (var bp = new Pen(Color.FromArgb(20, 20, 20), 1.2f)) g.DrawRectangle(bp, box.X, box.Y, box.Width, box.Height);
-            if (s.Aspect == Aspect.RedBack || IL.TestMode) g.DrawString("Н", fSigSmall, Brushes.White, ic, center);
+            float start = slot == 0 ? l0.X - dir * LampR : l0.X + dir * (LampAlong(s, slot - 1) + LampR);
+            float cur = 0;
+            if (s.Indicator)
+            {
+                cur += 2;
+                var ic = new PointF(start + dir * (cur + IndBox / 2), y);
+                var box = new RectangleF(ic.X - IndBox / 2, ic.Y - IndBox / 2, IndBox, IndBox);
+                using (var bb = new SolidBrush(Color.FromArgb(25, 25, 25))) g.FillRectangle(bb, box);
+                using (var bp = new Pen(Color.FromArgb(20, 20, 20), 1.2f)) g.DrawRectangle(bp, box.X, box.Y, box.Width, box.Height);
+                if (s.Aspect == Aspect.RedBack || IL.TestMode) g.DrawString("Н", fSigSmall, Brushes.White, ic, center);
+                cur += IndBox;
+            }
+            if (!Simple && s.RouteInd && !s.RouteIndOwnMast) { cur += 2; DrawRouteInd(g, s, new PointF(start + dir * (cur + IndBox / 2), y)); cur += IndBox; }
+            if (!Simple)
+                for (int j = 0; j < Strips(s); j++)
+                {
+                    cur += 2;
+                    float sx0 = start + dir * cur, sx1 = start + dir * (cur + StripW);
+                    var bar = RectangleF.FromLTRB(Math.Min(sx0, sx1), y - LampR * 1.2f, Math.Max(sx0, sx1), y + LampR * 1.2f);
+                    // [ИЗМЕНЕНО 23.11.2026] полоса горит, когда её зажёг расчёт показания (StripLit), и при проверке ламп
+                    using (var sb = new SolidBrush(IL.TestMode || j < s.StripLit ? LampColor("green") : Color.FromArgb(20, 70, 40))) g.FillRectangle(sb, bar);
+                    using (var spn = new Pen(Color.FromArgb(20, 20, 20), 1f)) g.DrawRectangle(spn, bar.X, bar.Y, bar.Width, bar.Height);
+                    cur += StripW;
+                }
         }
-
+        // [ДОБАВЛЕНО 20.11.2026] маршрутный указатель на отдельной мачте — позади светофора (Инструкция РК п. 70)
+        if (s.RouteInd && s.RouteIndOwnMast)
+        {
+            float mx = sg.Foot.X - dir * 26;
+            float ty = sg.Foot.Y + (sg.Above ? -6 : 6);
+            using (var mp = new Pen(Color.White, 2f)) { g.DrawLine(mp, mx, ty, mx, y); g.DrawLine(mp, mx, y, mx + dir * 4, y); }
+            DrawRouteInd(g, s, new PointF(mx + dir * (4 + IndBox / 2), y));
+        }
+        else if (s.RouteInd && Simple)
+            DrawRouteInd(g, s, new PointF(l0.X + dir * (LampAlong(s, DrawnLamps(s) - 1) + SimpleLampR + 2 + IndBox / 2), y));
         var rect = SignalRect(sg);
         if (DraftSignals != null && DraftSignals.Contains(s))     // [ДОБАВЛЕНО 13.11.2026] светофор в черновике маршрута
         {
@@ -978,7 +1086,7 @@ class RailSchemePanel : Panel
         }
 
         int n = DrawnLamps(s);
-        float cx = l0.X + dir * (n - 1) * Step / 2f;
+        float cx = l0.X + dir * (LampAlong(s, 0) + LampAlong(s, n - 1)) / 2f;    // [20.11.2026] с головками и окном
         float ly = sg.Above ? y - 22 : y + 22;
         Color tc = Color.White;
         if (selected != null && selected != s)
@@ -992,6 +1100,55 @@ class RailSchemePanel : Panel
         g.DrawString(s.Label + sg.Suffix, font, tb, cx, ly, center);
     }
 
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Маршрутный указатель: тёмный квадрат, при открытом маршруте — номер пути
+    /// (зелёный у выходного и маршрутного, белый у входного и маневрового); при проверке ламп — «8».</summary>
+    void DrawRouteInd(Graphics g, RailSignal s, PointF c)
+    {
+        var box = new RectangleF(c.X - IndBox / 2, c.Y - IndBox / 2, IndBox, IndBox);
+        var col = s.RouteIndGreen ? LampColor("green") : LampColor("white");
+        using (var bb = new SolidBrush(Color.FromArgb(25, 25, 25))) g.FillRectangle(bb, box);
+        using (var bp = new Pen(col, 1.4f)) g.DrawRectangle(bp, box.X, box.Y, box.Width, box.Height);
+        string txt = IL.TestMode ? "8" : s.RouteIndText?.Invoke();
+        if (!string.IsNullOrEmpty(txt))
+            using (var tb = new SolidBrush(col)) g.DrawString(txt, txt.Length > 2 ? fTiny : fSigSmall, tb, c, center);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Знаки у пути (предельный столбик, ГС, ГБ) и стрелочные указатели нецентрализованных стрелок.</summary>
+    void DrawSignsAndSwitchInds(Graphics g)
+    {
+        if (G.Signs.Count == 0 && G.SwitchInds.Count == 0) return;
+        using var dark = new Pen(Color.FromArgb(20, 20, 20), 1.4f);
+        using var db = new SolidBrush(Color.FromArgb(20, 20, 20));
+        foreach (var sg in G.Signs)
+        {
+            var p = sg.Pos;
+            if (sg.Type == "limit")
+            {
+                // предельный столбик: белый с чёрной верхушкой, у пути
+                var post = new RectangleF(p.X - 2.5f, p.Y + 6, 5, 14);
+                g.FillRectangle(Brushes.White, post);
+                g.FillRectangle(db, post.X, post.Y, post.Width, 5);
+                g.DrawRectangle(dark, post.X, post.Y, post.Width, post.Height);
+                continue;
+            }
+            // табличка на стойке справа по ходу: «→» — под путём, «←» — над путём
+            var plate = new RectangleF(p.X - 15, sg.Below ? p.Y + 14 : p.Y - 28, 30, 14);
+            using (var wp = new Pen(Color.White, 1.6f)) g.DrawLine(wp, p.X, sg.Below ? p.Y + 4 : p.Y - 4, p.X, sg.Below ? plate.Top : plate.Bottom);
+            g.FillRectangle(Brushes.White, plate);
+            g.DrawRectangle(dark, plate.X, plate.Y, plate.Width, plate.Height);
+            g.DrawString(sg.Text, fTiny, db, new PointF(p.X, plate.Y + plate.Height / 2), center);
+        }
+        foreach (var si in G.SwitchInds)
+        {
+            if (!IL.Switches.TryGetValue(si.SwitchId, out var sw)) continue;
+            bool plus = sw.ShownPlus;
+            float w = plus ? 5 : 13, h = 12;
+            var r = new RectangleF(si.Pos.X - w / 2, si.Pos.Y - h / 2, w, h);
+            using (var b = new SolidBrush(plus ? Color.White : LampColor("yellow"))) g.FillRectangle(b, r);
+            g.DrawRectangle(dark, r.X, r.Y, r.Width, r.Height);
+        }
+    }
+
     static void Lamp(Graphics g, PointF c, Color color, float r)
     {
         using var b = new SolidBrush(color);
@@ -1003,10 +1160,14 @@ class RailSchemePanel : Panel
     // ---------------------- поезда и направление ----------------------
     /// <summary>[ДОБАВЛЕНО 20.10.2026] Где нарисованы ярлыки поездов (в проектных координатах) — для ПКМ и подсказки.</summary>
     readonly List<(VirtualTrain train, RectangleF rect)> trainRects = new();
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Подсказки «Прицепиться» / «Отцепиться…» у маневровых (Ui/ShuntUi.cs) — для клика.</summary>
+    readonly List<ShuntUi.Hint> hintRects = new();
 
     void DrawTrains(Graphics g)
     {
         trainRects.Clear();
+        hintRects.Clear();
+        var stacked = new Dictionary<TrackSection, int>();   // [ДОБАВЛЕНО 26.11.2026] сколько ярлыков уже на участке
         foreach (var t in ModelHost.Model.Trains.Trains)
         {
             var head = t.Head;
@@ -1021,13 +1182,19 @@ class RailSchemePanel : Panel
             string txt = t.NoLoco ? $"ваг. {t.Consist.Count}{(t.Consist.Any(w => w.Shoe) ? " Б" : "")}"   // [ДОБАВЛЕНО 23.10.2026, этап 7] вагоны без локомотива
                                   : $"{(t.Shunting ? "М " : "")}№{t.Number} {(t.Dir == Dir.Right ? "→" : "←")}";
             var size = g.MeasureString(txt, fSmallBold);
-            var r = new RectangleF(mid.X - size.Width / 2 - 4, mid.Y - 11 - 22, size.Width + 8, 22);
+            // [ИЗМЕНЕНО 26.11.2026] на одном участке несколько (локомотив и отцепленные вагоны) — ярлыки друг над другом
+            stacked.TryGetValue(head, out int level);
+            stacked[head] = level + 1;
+            var r = new RectangleF(mid.X - size.Width / 2 - 4, mid.Y - 11 - 22 - level * 30, size.Width + 8, 22);
             trainRects.Add((t, r));
             using var bb = new SolidBrush(t.Waiting.Length > 0 ? Color.FromArgb(120, 40, 40)
                                          : t.Shunting ? Color.FromArgb(20, 110, 100) : Color.FromArgb(25, 60, 140));
             using var tb = new SolidBrush(Color.White);
             g.FillRectangle(bb, r);
             g.DrawString(L.T(txt), fSmallBold, tb, r, center);
+            ShuntUi.DrawWagonStrip(g, t, r);                     // [ДОБАВЛЕНО 26.11.2026] вагоны сцепа и отцепленные
+            ShuntUi.DrawHints(g, t, r, fSmallBold, hintRects);   // [ДОБАВЛЕНО 26.11.2026] «Прицепиться» / «Отцепиться…»
+            ShuntUi.DrawMarks(g, t, r, fSmallBold);              // [ДОБАВЛЕНО 27.11.2026] ограждён, осмотр
         }
         // [ДОБАВЛЕНО 23.10.2026, этап 4] номер настоящего поезда на макете — на первом его участке
         foreach (var grp in IL.Sections.Values.Where(s => s.HwTrainNo > 0 && s.TrainCount == 0).GroupBy(s => s.HwTrainNo))
@@ -1113,8 +1280,11 @@ class RailSchemePanel : Panel
         var sw = sig == null ? SwitchAt(p) : null;
         var sec = sig == null && sw == null ? SectionAt(p) : null;
         var train = sig == null && sw == null ? TrainAt(p, sec) : null;
+        var hint = ShuntUi.HintAt(hintRects, p);   // [ДОБАВЛЕНО 26.11.2026]
 
-        if (train != null)
+        if (hint != null)
+            text = ShuntUi.HintTip(hint.Value);
+        else if (train != null)
             text = $"Поезд №{train.Number}, {train.ModeText}{RadioUi.TrainHint(train)}, едет {(train.Dir == Dir.Right ? "→" : "←")}" +
                    $"{(train.Waiting.Length > 0 ? ", " + train.Waiting : "")}. ПКМ — меню поезда (радиосвязь, номер, бланк)";
         else if (sig != null)
@@ -1128,7 +1298,7 @@ class RailSchemePanel : Panel
                    $"{(sec.LockedBy != null ? $", замкнут в маршруте {sec.LockedBy.Name}" : "")}" +
                    RadioUi.SectionHint(sec);   // [ДОБАВЛЕНО 23.10.2026, этап 4]
 
-        Cursor = sig != null || sw != null || (selected != null && sec != null) ? Cursors.Hand : Cursors.Default;
+        Cursor = hint != null || sig != null || sw != null || (selected != null && sec != null) ? Cursors.Hand : Cursors.Default;
         if (text != hoverText) { hoverText = text; Invalidate(); }
         object now = (object)sig ?? (object)sw ?? sec;      // [ДОБАВЛЕНО 28.10.2026] для ЖИ: на чём задержалась мышь
         if (!Equals(now, hoverObj)) { CommitPointed(); hoverObj = now; hoverSince = DateTime.Now; }
@@ -1158,6 +1328,8 @@ class RailSchemePanel : Panel
             return;
         }
         var p = ToDesign(e.Location);
+        // [ДОБАВЛЕНО 26.11.2026] клик по подсказке «Прицепиться» / «Отцепиться…» у маневрового
+        if (e.Button == MouseButtons.Left && ShuntUi.HintAt(hintRects, p) is { } hint) { ShuntUi.HintClick(hint, this, e.Location); return; }
         var sig = SignalAt(p);
         var sw = sig == null ? SwitchAt(p) : null;
         if (((object)sig ?? (object)sw ?? SectionAt(p)) is { } clicked) Pointed?.Invoke(clicked);   // [ДОБАВЛЕНО 28.10.2026] клик = «показал»
@@ -1377,6 +1549,7 @@ class RailSchemePanel : Panel
             put.DropDownItems.Add("маневровый →", null, (_, _) => ModelHost.Model.Trains.Spawn(sec, Dir.Right, true));
             m.Items.Add(put);
         }
+        if (!sec.Occupied) ShuntUi.AddPlaceItems(m, sec);   // [ДОБАВЛЕНО 26.11.2026] локомотив, грузовой и пассажирский вагоны
         RadioUi.AddSectionItems(m, sec, this);   // [ДОБАВЛЕНО 23.10.2026, этап 4] предупреждение / окно, поезд на макете
         AddFaultItem(m, "P:" + sec.Id);
         return m;
@@ -1400,7 +1573,9 @@ class RailSchemePanel : Panel
         m.Items.Add(new ToolStripSeparator());
         // [ИЗМЕНЕНО 18.11.2026] виртуальным поездом управляем в любом режиме; ручная занятость — по-прежнему по «Параметрам»
         bool virt = UiSettings.Show(UiSettings.ManualOcc);
-        m.Items.Add($"Развернуть (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
+        // [ИЗМЕНЕНО 26.11.2026, третья правка] «Развернуть» → «Сменить направление»: развернуть поезд физически нельзя,
+        // меняется направление движения этого поезда (локомотив тянул — теперь толкает)
+        m.Items.Add($"Сменить направление (ехать {(t.Dir == Dir.Right ? "←" : "→")})", null, (_, _) => sim.Reverse(t));
         m.Items.Add(t.Shunting ? "Сделать поездным" : "Сделать маневровым", null, (_, _) => sim.SetShunting(t, !t.Shunting));
         if (sec != null && (virt || sec.ManualOcc))
         {
@@ -1412,9 +1587,12 @@ class RailSchemePanel : Panel
                 IL.NotifyChanged();
             });
         }
+        ShuntUi.AddLocoItems(m, t, this);   // [ДОБАВЛЕНО 26.11.2026] ехать / остановиться, прицепиться, отцепиться
         RadioUi.AddTrainItems(m, t, this);   // [ДОБАВЛЕНО 23.10.2026, этап 4] номер и индекс, радиосвязь, предупреждение, бланк
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Неисправность… (журнал ДУ-46)", null, (_, _) => Du46Ui.Open("T:" + t.Number));
+        m.Items.Add(new ToolStripSeparator());   // [ДОБАВЛЕНО 27.11.2026] убрать этот поезд со схемы
+        m.Items.Add($"Убрать поезд №{t.Number} со схемы", null, (_, _) => sim.Remove(t));
         return m;
     }
 

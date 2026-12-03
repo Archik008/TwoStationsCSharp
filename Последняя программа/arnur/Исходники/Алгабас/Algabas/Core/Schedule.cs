@@ -55,7 +55,14 @@ public static class Schedule
         public SchedStop Stop;            // первый пункт поезда в этой программе
         public double At;
         public bool Done, Warned;
+        /// <summary>[ДОБАВЛЕНО 30.11.2026] Цикл суток (ScheduleData.Cyclic): время подачи в первые сутки и номер суток.</summary>
+        public double BaseAt;
+        public int Day;
     }
+    const double DaySec = 86400;
+    /// <summary>[ДОБАВЛЕНО 30.11.2026] На сколько сдвинуто расписание поезда (сутки цикла) — к плановым временам.</summary>
+    static readonly Dictionary<int, double> dayOff = new();
+    static double Off(int number) => dayOff.TryGetValue(number, out var o) ? o : 0;
     static readonly List<Plan> plans = new();
 
     /// <summary>Поезд в пункте этой программы (для событий ГИД и стоянки).</summary>
@@ -119,6 +126,7 @@ public static class Schedule
         inPoint.Clear();
         lateReported.Clear();
         plans.Clear();
+        dayOff.Clear();   // [ДОБАВЛЕНО 30.11.2026]
         Data = lesson?.Schedule;
         if (lesson != null && lesson.TrainStepSec > 0)
         {
@@ -128,6 +136,14 @@ public static class Schedule
         if (Data == null) { Changed?.Invoke(); return; }
         leadSec = Math.Max(0, lesson.ScheduleLeadMin) * 60;
         var mine = Stations.ToHashSet();
+        // [ДОБАВЛЕНО 27.11.2026] вагоны, стоящие на путях с начала занятия
+        foreach (var w in Data.StandingWagons ?? new())
+        {
+            if (!mine.Contains(w.Station)) continue;
+            var sec = FindTrack(w.Station, w.Track);
+            if (sec == null) { Say($"Вагоны на пути «{w.Track}» ({SchedPoints.Name(w.Station)}) не поставлены: такого пути на схеме нет", LogKind.Refuse); continue; }
+            Shunting.PlaceStanding(sec, w.Freight, w.Passenger);
+        }
         foreach (var t in Data.Trains)
         {
             var ord = t.Ordered;
@@ -157,6 +173,13 @@ public static class Schedule
                 p.At = (stop.FirstSec ?? 0) - leadSec;
                 string from = ord[i - 1].Station;
                 if (!boundaries.Any(b => b.from == from)) continue;
+            }
+            // [ДОБАВЛЕНО 30.11.2026] по кругу: поезда раньше начала занятия — в следующие сутки (не все разом в начале)
+            p.BaseAt = p.At;
+            if (Data.Cyclic && p.At < Training.Clock)
+            {
+                p.Day = (int)Math.Ceiling((Training.Clock - p.At) / DaySec);
+                p.At = p.BaseAt + p.Day * DaySec;
             }
             plans.Add(p);
         }
@@ -190,7 +213,17 @@ public static class Schedule
         if (!Training.Active) return;
         double now = Training.Clock;
         foreach (var p in plans)
+        {
+            // [ДОБАВЛЕНО 30.11.2026] по кругу: поезд прошёл — снова в следующие сутки
+            if (Data?.Cyclic == true && p.Done && now >= p.BaseAt + (p.Day + 1) * DaySec)
+            {
+                p.Day = (int)Math.Floor((now - p.BaseAt) / DaySec);
+                p.At = p.BaseAt + p.Day * DaySec;
+                p.Done = p.Warned = false;
+                lateReported.RemoveWhere(x => x.Item1 == p.Train.Number);
+            }
             if (!p.Done && now >= p.At) Release(p, now);
+        }
         Observe(now);
     }
 
@@ -198,6 +231,8 @@ public static class Schedule
     {
         var t = p.Train;
         if (sim.Find(t.Number) != null) { p.Done = true; return; }   // уже на схеме (передал сосед, поставили руками)
+        double off = p.At - p.BaseAt;   // [ДОБАВЛЕНО 30.11.2026] сутки цикла
+        dayOff[t.Number] = off;
         switch (p.Mode)
         {
             case "entry":
@@ -234,9 +269,9 @@ public static class Schedule
                                                            st.Station == p.Stop.Station && st.TrackAt >= 0);
                 if (from == null)
                 {
-                    if (!p.Warned && now >= (p.Stop.DepSec ?? 0))
+                    if (!p.Warned && now >= (p.Stop.DepSec ?? 0) + off)
                         Say($"Оборот: поезд №{t.TurnFrom} не прибыл на {SchedPoints.Name(p.Stop.Station)} — №{t.Number} отправить не из чего", LogKind.Refuse);
-                    if (now >= (p.Stop.DepSec ?? 0)) p.Warned = true;
+                    if (now >= (p.Stop.DepSec ?? 0) + off) p.Warned = true;
                     return;
                 }
                 if (from.Dir != t.Dir) sim.Reverse(from);
@@ -262,12 +297,15 @@ public static class Schedule
             return null;
         }
         // как TrainSim.Spawn, но с номером из расписания
-        var v = new VirtualTrain { Number = t.Number, Dir = dir };
+        var v = new VirtualTrain { Number = t.Number, Dir = dir, Wagons = Math.Max(0, t.Wagons) };   // [ИЗМЕНЕНО 27.11.2026] вагонов — из расписания
         v.Cells.Add(at);
         at.TrainCount++;
         sim.Trains.Add(v);
         sim.OnSpawned(v);
         v.Category = t.Category;   // [ДОБАВЛЕНО 23.10.2026, этап 4] категория из расписания
+        // [ДОБАВЛЕНО 30.11.2026] натурный лист выдаётся при появлении по категории от номера (1–99 — грузовые);
+        // по расписанию поезд не грузовой (пассажирский №71 и т.п.) — без грузовых вагонов
+        if (v.Category != "грузовой" && v.Consist.Count > 0) { v.Consist.Clear(); v.Wagons = Math.Max(0, t.Wagons); }
         p.Done = true;
         il.Say($"Поезд №{t.Number} ({t.Category}) {what} — участок {at.Label}", LogKind.Train);
         il.ComputeAspects();
@@ -275,6 +313,24 @@ public static class Schedule
         Changed?.Invoke();
         return v;
     }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Путь пункта по названию из расписания («4», «Тупик 6») или по подписи участка («6П»).</summary>
+    public static TrackSection FindTrack(string station, string track)
+    {
+        track = TrackNumber(track.Trim());
+        var p = points.FirstOrDefault(x => x.Id == station);
+        if (p == null || track.Length == 0) return null;
+        return p.Tracks.FirstOrDefault(kv => kv.Value == track).Key
+            ?? p.Tracks.Keys.Concat(p.Zone).FirstOrDefault(s => s.Label == track)
+            ?? il.Sections.Values.FirstOrDefault(s => s.Label == track);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Название пути, на котором участок («4», «Тупик 6»), иначе подпись участка.</summary>
+    public static string TrackName(TrackSection s) =>
+        s == null ? "" : points.Select(p => p.Tracks.TryGetValue(s, out var n) ? n : null).FirstOrDefault(n => n != null) ?? s.Label;
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Названия путей пунктов этой программы (для окна ГГС).</summary>
+    public static IEnumerable<string> TrackNames => points.SelectMany(p => p.Tracks.Values).Distinct();
 
     static TrackSection TrackSection(SchedStop s)
     {
@@ -340,6 +396,7 @@ public static class Schedule
         var t = Data?.Find(st.Number);
         var s = t?.Stop(st.Station);
         if (s?.DepSec is not double dep) return;
+        dep += Off(st.Number);   // [ДОБАВЛЕНО 30.11.2026] сутки цикла
         double ready = Math.Max(dep, (st.TrackAt >= 0 ? st.TrackAt : st.EnterAt) + MinDwell(t, s));
         double late = now - ready;
         if (late <= LateLimit || !lateReported.Add((st.Number, st.Station))) return;
@@ -356,7 +413,7 @@ public static class Schedule
 
         var t = Data?.Find(st.Number);
         var s = t?.Stop(st.Station);
-        double? plan = kind == "arr" ? s?.ArrSec : s?.DepSec ?? s?.ArrSec;
+        double? plan = (kind == "arr" ? s?.ArrSec : s?.DepSec ?? s?.ArrSec) + Off(st.Number);   // [ИЗМЕНЕНО 30.11.2026] + сутки цикла
         string what = kind switch { "arr" => "прибыл на", "dep" => "отправился с", _ => "проследовал" };
         string dev = plan is double pl ? $" (по расписанию {SchedTime.Fmt(pl)}, {SchedTime.Dev(clock, pl)} мин)" : t == null ? " (нет в расписании)" : "";
         string trk = e.Track.Length > 0 && kind != "pass" ? $", путь {e.Track}" : "";
@@ -378,7 +435,7 @@ public static class Schedule
         var t = Data.Find(v.Number);
         var s = t?.Stop(st.Station);
         if (t == null || !t.Passenger || s?.DepSec is not double dep || s.Pass) return null;
-        double until = Math.Max(dep, st.TrackAt + MinDwell(t, s));
+        double until = Math.Max(dep + Off(v.Number), st.TrackAt + MinDwell(t, s));   // [ИЗМЕНЕНО 30.11.2026] + сутки цикла
         return Training.Clock < until ? $"стоит на {v.Head.Label}: стоянка по расписанию до {SchedTime.Fmt(until + 59)}" : null;
     }
 

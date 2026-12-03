@@ -77,7 +77,10 @@ public sealed partial class MainForm
         panelsRebuild = false;
 
         int errs = Validator.Validate(st, Routes).Count(p => p.Level == "err");
-        var ct = errs > 0 ? $"Проверка ({errs})" : "Проверка";
+        // [23.11.2026] и светофоры, которые закрывают путь (оранжевый «!» на схеме): «Проверка (2 / !3)»
+        int covers = Renderer.CoverProblems(st).Count;
+        string chk = StationApp.Core.L.T("Проверка");
+        var ct = errs > 0 && covers > 0 ? $"{chk} ({errs} / !{covers})" : errs > 0 ? $"{chk} ({errs})" : covers > 0 ? $"{chk} (!{covers})" : chk;
         if (tpChecks.Text != ct) tpChecks.Text = ct;
 
         var page = PageOf(ui.Tab);
@@ -656,7 +659,21 @@ public sealed partial class MainForm
                 pos.SelectedIndexChanged += (_, _) =>
                 {
                     bool minus = OptV(pos) == "minus";
-                    Later(() => Edit(() => { if (TileAt(k) is Tile c) c.Plus = minus ? false : null; }));
+                    // [ИЗМЕНЕНО 23.11.2026] спаренные стрелки (один «съезд») — в одно положение; у перекрёстного съезда
+                    // вторая диагональ при этом в плюс (две диагонали сразу быть не могут)
+                    Later(() => Edit(() =>
+                    {
+                        if (TileAt(k) is not Tile c) return;
+                        string grp = Core.SwitchGroup(k, c);
+                        string rival = minus && Core.ScissorsRivals(st).TryGetValue(grp, out var rg) ? rg : null;
+                        foreach (var (kk, tt) in st.Tiles)
+                        {
+                            if (tt.T != "switch") continue;
+                            string g2 = Core.SwitchGroup(kk, tt);
+                            if (g2 == grp) tt.Plus = minus ? false : null;
+                            else if (g2 == rival) tt.Plus = null;
+                        }
+                    }));
                 };
                 Hint(f, w, "Стрелки с одинаковым «съездом» переводятся вместе (спаренные).");
                 // [ДОБАВЛЕНО 17.11.2026] данные с бумаги: марка крестовины (Инструкция РК п. 15, 19 — пологие марки),
@@ -731,6 +748,11 @@ public sealed partial class MainForm
                     fc.Enter += (_, _) => { ui.SelSig = new SigRef(k, ii); Draw(); };
                 row.Controls.AddRange(new Control[] { nm, kind, dir, del });
                 f.Controls.Add(row);
+                // [ДОБАВЛЕНО 23.11.2026] светофору не нашлось места — он закрывает путь (рамка «!» на схеме)
+                if (Renderer.CoverText(st, s) is string cov)
+                    Hint(f, w, "⚠ " + StationApp.Core.L.F("Закрывает {0}: рядом нет свободного места. Переставьте светофор на клетку дальше " +
+                               "от стрелки или изгиба, или раздвиньте пути на клетку. Пока он нарисован полупрозрачным — путь под ним видно.", cov),
+                         Color.FromArgb(0x9a, 0x55, 0x00));
 
                 // [ДОБАВЛЕНО 10.11.2026] цифра в имени: своя (поле «№») или от названия пути / порядковая
                 var se = new SignalEntry { Key = k, Idx = ii, Sig = s, Tile = t };
@@ -803,9 +825,25 @@ public sealed partial class MainForm
                     var sp = new CheckBox { Text = "зелёная светящаяся полоса (пологие марки)", Checked = s.Strip == true, AutoSize = true, Margin = new Padding(S(2), S(2), 0, S(2)) };
                     tips.SetToolTip(sp, "Полоса под огнями для приёма и отправления по стрелкам пологих марок (1/18, 1/22):\n" +
                                         "«зелёный мигающий и жёлтый + одна (две) зелёные полосы» и т. п. — Инструкция по сигнализации РК п. 15, 19.\n" +
-                                        "В редакторе только рисуется; показания с полосой — во второй программе.");
-                    sp.CheckedChanged += (_, _) => { bool v = sp.Checked; Edit(() => { if (SigAt(k, ii) is Signal c) c.Strip = v ? true : null; }, false); };
+                                        "Горит по маршруту: все стрелки в минусе — 1/18 и положе (марка — в «Свойствах» стрелки); 1/22 — до 120 км/ч, если полос две.\nВ «Испытании» и во второй программе.");
+                    sp.CheckedChanged += (_, _) => { bool v = sp.Checked; Edit(() => { if (SigAt(k, ii) is Signal c) c.Strip = v ? true : null; }); };
                     f.Controls.Add(sp);
+                    // [ДОБАВЛЕНО 20.11.2026] сколько полос: одна (1/18, до 80 км/ч) или две (1/22, до 120 км/ч) — Инструкция РК п. 15
+                    if (s.Strip == true)
+                    {
+                        var rowS = new Panel { Width = w, Height = S(26), Margin = new Padding(0, 0, 0, S(4)), BackColor = row.BackColor };
+                        var ls = new Label { Text = "Зелёных полос:", AutoSize = true, Location = new Point(S(22), S(5)) };
+                        var cbStr = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Width = S(170), Location = new Point(S(126), S(1)) };
+                        cbStr.Items.AddRange(new object[] { "1 — одна (1/18, до 80 км/ч)", "2 — две (1/22, до 120 км/ч)" });
+                        cbStr.SelectedIndex = s.Strips == 2 ? 1 : 0;
+                        tips.SetToolTip(cbStr, "Инструкция по сигнализации РК п. 15: «…и одна зелёная светящаяся полоса» — по стрелкам 1/18 (до 80 км/ч);\n" +
+                                            "«один зелёный мигающий и один жёлтый огни и две зелёные светящиеся полосы» — до 120 км/ч (стрелки 1/22).\n" +
+                                            "Полосы рисуются рядом в окне на мачте, под основными огнями.");
+                        cbStr.SelectedIndexChanged += (_, _) => { int v = cbStr.SelectedIndex; Edit(() => { if (SigAt(k, ii) is Signal c) c.Strips = v == 1 ? 2 : null; }, false); };
+                        cbStr.Enter += (_, _) => { ui.SelSig = new SigRef(k, ii); Draw(); };
+                        rowS.Controls.AddRange(new Control[] { ls, cbStr });
+                        f.Controls.Add(rowS);
+                    }
                 }
                 if (s.Kind == "shunt")
                 {
@@ -1273,6 +1311,7 @@ public sealed partial class MainForm
     {
         var f = NewFlow(host, out int w);
         var probs = Validator.Validate(st, Routes);
+        probs.AddRange(Renderer.CoverProblems(st));    // [ДОБАВЛЕНО 23.11.2026] светофоры, которые закрывают путь
         int N(string l) => probs.Count(p => p.Level == l);
         H3(f, w, "Проверка схемы");
         Hint(f, w, $"Ошибок: {N("err")}, предупреждений: {N("warn")}. Щелчок по строке — показать место на схеме.");

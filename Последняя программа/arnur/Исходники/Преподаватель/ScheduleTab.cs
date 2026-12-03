@@ -22,6 +22,8 @@ public static class ScheduleTab
         var list = new ListBox { Dock = DockStyle.Fill, IntegralHeight = false };
         var txtName = new TextBox { Dock = DockStyle.Top };
         var txtDesc = new TextBox { Dock = DockStyle.Top, Multiline = true, Height = 70, ScrollBars = ScrollBars.Vertical };
+        // [ДОБАВЛЕНО 30.11.2026] расписание по кругу: после 24:00 поезда идут заново
+        var chkCyclic = new CheckBox { Dock = DockStyle.Top, Height = 24, Text = "Повторять каждые сутки (по кругу): после 24:00 поезда идут заново, пока идёт занятие" };
         var grid = new DataGridView
         {
             Dock = DockStyle.Fill, AllowUserToAddRows = false, AllowUserToDeleteRows = false, RowHeadersVisible = false,
@@ -42,7 +44,7 @@ public static class ScheduleTab
         cOrigin.FillWeight = 150;
         (string name, string header, int w)[] cols =
         {
-            ("turn", "Оборот из №", 55), ("aa", "АКЖТ приб.", 55), ("ad", "АКЖТ отпр.", 55), ("at", "АКЖТ путь", 45),
+            ("turn", "Оборот из №", 55), ("wag", "Вагонов", 45), ("aa", "АКЖТ приб.", 55),   // [ДОБАВЛЕНО 27.11.2026] вагонов ("ad", "АКЖТ отпр.", 55), ("at", "АКЖТ путь", 45),
             ("p", "Пост", 55), ("ga", "Алгабас приб.", 60), ("gd", "Алгабас отпр.", 60), ("gt", "Алгабас путь", 50),
             ("to", "Куда", 130), ("note", "Примечание", 120),
         };
@@ -81,6 +83,7 @@ public static class ScheduleTab
             {
                 t.Number.ToString(), SchedPoints.Categories.Contains(t.Category) ? t.Category : null,
                 Origins.FirstOrDefault(o => o.id == t.Origin).name, t.TurnFrom > 0 ? t.TurnFrom.ToString() : "",
+                t.Wagons > 0 ? t.Wagons.ToString() : "",   // [ДОБАВЛЕНО 27.11.2026]
                 a?.Arr ?? "", a?.Dep ?? "", a?.Track ?? "", p?.Dep ?? p?.Arr ?? "", g?.Arr ?? "", g?.Dep ?? "", g?.Track ?? "",
                 t.Destination, t.Note
             };
@@ -98,7 +101,8 @@ public static class ScheduleTab
                 }
             txtName.Text = cur?.Name ?? "";
             txtDesc.Text = cur?.Description ?? "";
-            grid.Enabled = txtName.Enabled = txtDesc.Enabled = cur != null;
+            chkCyclic.Checked = cur?.Cyclic ?? false;   // [ДОБАВЛЕНО 30.11.2026]
+            grid.Enabled = txtName.Enabled = txtDesc.Enabled = chkCyclic.Enabled = cur != null;
             loading = false;
             Save();
         }
@@ -122,6 +126,7 @@ public static class ScheduleTab
             t.Category = Cell(r, "cat") is { Length: > 0 } c ? c : "грузовой";
             t.Origin = Origins.FirstOrDefault(o => o.name == Cell(r, "orig")).id ?? SchedPoints.FromTunnelAkzht;
             t.TurnFrom = int.TryParse(Cell(r, "turn"), out var tf) ? tf : 0;
+            t.Wagons = int.TryParse(Cell(r, "wag"), out var wg) ? Math.Max(0, wg) : 0;   // [ДОБАВЛЕНО 27.11.2026]
             t.Note = Cell(r, "note");
             t.Stops.Clear();
             if (Cell(r, "aa").Length + Cell(r, "ad").Length > 0)
@@ -163,6 +168,7 @@ public static class ScheduleTab
         };
         txtName.Leave += (_, _) => lessonsChanged();
         txtDesc.TextChanged += (_, _) => { if (!loading && cur != null) { cur.Description = txtDesc.Text; Db.SaveSchedules(); } };
+        chkCyclic.CheckedChanged += (_, _) => { if (!loading && cur != null) { cur.Cyclic = chkCyclic.Checked; Save(); } };   // [ДОБАВЛЕНО 30.11.2026]
 
         // ---- кнопки ----
         Button B(string t, Action a) { var b = new Button { Text = t, AutoSize = true, Margin = new Padding(3) }; b.Click += (_, _) => a(); return b; }
@@ -198,6 +204,17 @@ public static class ScheduleTab
             Save(true);
             lessonsChanged();
         });
+        // [ДОБАВЛЕНО 30.11.2026] варианты заданий преподавателей (VariantSchedules.cs): 10 суточных расписаний по кругу
+        var bVariants = B("Добавить варианты 1–10", () =>
+        {
+            int added = 0;
+            foreach (var s in VariantSchedules.Build())
+                if (Db.Schedules.All(x => x.Id != s.Id)) { Db.Schedules.Add(s); added++; }
+            Save(true);
+            lessonsChanged();
+            MessageBox.Show(owner, added > 0 ? $"Добавлено расписаний: {added}. Укажите нужное в уроке («Уроки» → «5. Расписание»)."
+                                             : "Варианты 1–10 уже есть в списке.", "Расписание");
+        });
         var bAddTrain = B("Добавить поезд", () =>
         {
             if (cur == null) return;
@@ -218,6 +235,13 @@ public static class ScheduleTab
             grid.Rows.Remove(grid.CurrentRow);
             Save();
         });
+        // [ДОБАВЛЕНО 27.11.2026] вагоны, стоящие на путях с начала занятия
+        var bWagons = B("Вагоны на путях…", () =>
+        {
+            if (cur == null) return;
+            using var f = new StandingWagonsDialog(cur);
+            if (f.ShowDialog(owner) == DialogResult.OK) Save();
+        });
         var bSort = B("Упорядочить по времени", () =>
         {
             if (cur == null) return;
@@ -229,23 +253,26 @@ public static class ScheduleTab
         var left = new Panel { Dock = DockStyle.Fill };
         left.Controls.Add(list);
         var lb = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true };
-        lb.Controls.AddRange(new Control[] { bNew, bCopy, bDel, bDefault });
+        lb.Controls.AddRange(new Control[] { bNew, bCopy, bDel, bDefault, bVariants });
         left.Controls.Add(lb);
 
-        var head = new Panel { Dock = DockStyle.Top, Height = 140, Padding = new Padding(4) };
+        var head = new Panel { Dock = DockStyle.Top, Height = 164, Padding = new Padding(4) };   // [ИЗМЕНЕНО 30.11.2026] было 140: + «по кругу»
+        head.Controls.Add(chkCyclic);
         head.Controls.Add(txtDesc);
         head.Controls.Add(new Label { Text = "Описание:", Dock = DockStyle.Top, Height = 20 });
         head.Controls.Add(txtName);
         head.Controls.Add(new Label { Text = "Название расписания:", Dock = DockStyle.Top, Height = 20 });
         var help = new Label
         {
-            Dock = DockStyle.Top, Height = 54, ForeColor = Color.DimGray, Padding = new Padding(4, 2, 4, 0),
+            Dock = DockStyle.Top, Height = 86, ForeColor = Color.DimGray, Padding = new Padding(4, 2, 4, 0),   // [ИЗМЕНЕНО 30.11.2026] было 54, 70: строки про вагоны и путь
             Text = "Время — игровое ЧЧ:ММ. Чётные номера идут АКЖТ → пост → Алгабас (или тоннель II), нечётные — обратно. На посту — время проследования.\n" +
                    "Проследование станции без остановки — одинаковые приб. и отпр. Конечная — пустое отпр. Оборот — поезд «Оборот из №» разворачивается на станции.\n" +
-                   "Пассажирские и пригородные не уходят раньше расписания. Опоздание отправления по вине станции больше 5 мин — критическое событие."
+                   "Пассажирские и пригородные не уходят раньше расписания. Опоздание отправления по вине станции больше 5 мин — критическое событие.\n" +
+                   "«Вагонов» — сколько вагонов в составе (пусто — как получится). «Вагоны на путях…» — вагоны, стоящие на путях с начала занятия.\n" +   // [ДОБАВЛЕНО 27.11.2026]
+                   "Путь приёма можно не указывать — подойдёт любой свободный (выбирает ДСП)."   // [ДОБАВЛЕНО 30.11.2026]
         };
         var trains = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true };
-        trains.Controls.AddRange(new Control[] { bAddTrain, bDelTrain, bSort });
+        trains.Controls.AddRange(new Control[] { bAddTrain, bDelTrain, bSort, bWagons });
 
         var rightSplit = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Horizontal };
         rightSplit.Panel1.Controls.Add(grid);
@@ -321,5 +348,72 @@ public class ScheduleRefConverter : StringConverter
             return name == None || name == StationApp.Core.L.T(None) || name.Length == 0 ? ""   // [этап 8] показ — на выбранном языке
                  : Db.Schedules.FirstOrDefault(s => s.Name == name || StationApp.Core.L.T(s.Name) == name)?.Id ?? name;
         return base.ConvertFrom(context, culture, value);
+    }
+}
+
+/// <summary>[ДОБАВЛЕНО 27.11.2026] «Вагоны на путях…»: вагоны, стоящие на путях с начала занятия (без локомотива,
+/// закреплены башмаками по норме). Путь — как в расписании («4», «7», «Тупик 6») или подпись участка на схеме («6П»).</summary>
+class StandingWagonsDialog : Form
+{
+    readonly DataGridView grid = new()
+    {
+        Dock = DockStyle.Fill, AllowUserToAddRows = true, AllowUserToDeleteRows = true, RowHeadersVisible = true,
+        AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill, BackgroundColor = SystemColors.Window
+    };
+    static readonly (string id, string name)[] Stations = { (SchedPoints.Akzht, SchedPoints.Name(SchedPoints.Akzht)), (SchedPoints.Algabas, SchedPoints.Name(SchedPoints.Algabas)) };
+
+    public StandingWagonsDialog(ScheduleData data)
+    {
+        Text = $"Вагоны на путях с начала занятия — {data.Name}";
+        Font = new Font("Segoe UI", 9.5f);
+        Size = new Size(760, 420);
+        StartPosition = FormStartPosition.CenterParent;
+        ShowInTaskbar = false;
+        var cSt = new DataGridViewComboBoxColumn { Name = "st", HeaderText = "Станция", FlatStyle = FlatStyle.Flat, FillWeight = 90 };
+        cSt.Items.AddRange(Stations.Select(s => s.name).ToArray());
+        grid.Columns.Add(cSt);
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "tr", HeaderText = "Путь", FillWeight = 60 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "fr", HeaderText = "Грузовых", FillWeight = 50 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "ps", HeaderText = "Пассажирских", FillWeight = 60 });
+        grid.Columns.Add(new DataGridViewTextBoxColumn { Name = "note", HeaderText = "Примечание", FillWeight = 160 });
+        grid.DataError += (_, e) => e.ThrowException = false;
+        foreach (var w in data.StandingWagons ?? new())
+            grid.Rows.Add(Stations.FirstOrDefault(s => s.id == w.Station).name, w.Track, w.Freight.ToString(), w.Passenger > 0 ? w.Passenger.ToString() : "", w.Note);
+
+        var help = new Label
+        {
+            Dock = DockStyle.Top, Height = 44, ForeColor = Color.DimGray, Padding = new Padding(6, 4, 6, 0),
+            Text = "Путь — как в расписании («4», «7», «Тупик 6») или подпись участка на схеме («6П»). Путь 7 АКЖТ есть, когда показано депо.\n" +
+                   "Вагоны встают без локомотива, закреплённые башмаками по норме. Пустая строка внизу — новая; Delete — удалить строку."
+        };
+        var bOk = new Button { Text = "Сохранить", AutoSize = true, DialogResult = DialogResult.OK };
+        var bCancel = new Button { Text = "Отмена", AutoSize = true, DialogResult = DialogResult.Cancel };
+        bOk.Click += (_, _) =>
+        {
+            grid.EndEdit();
+            var list = new List<SchedWagons>();
+            foreach (DataGridViewRow r in grid.Rows)
+            {
+                if (r.IsNewRow) continue;
+                string C(string col) => (r.Cells[col].Value?.ToString() ?? "").Trim();
+                if (C("tr").Length == 0 && C("fr").Length == 0 && C("ps").Length == 0) continue;
+                list.Add(new SchedWagons
+                {
+                    Station = Stations.FirstOrDefault(s => s.name == C("st")).id ?? SchedPoints.Akzht,
+                    Track = C("tr"),
+                    Freight = int.TryParse(C("fr"), out var f) ? Math.Max(0, f) : 0,
+                    Passenger = int.TryParse(C("ps"), out var p) ? Math.Max(0, p) : 0,
+                    Note = C("note"),
+                });
+            }
+            data.StandingWagons = list;
+        };
+        var bottom = new FlowLayoutPanel { Dock = DockStyle.Bottom, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(6) };
+        bottom.Controls.AddRange(new Control[] { bCancel, bOk });
+        Controls.Add(grid);
+        Controls.Add(help);
+        Controls.Add(bottom);
+        AcceptButton = bOk;
+        CancelButton = bCancel;
     }
 }

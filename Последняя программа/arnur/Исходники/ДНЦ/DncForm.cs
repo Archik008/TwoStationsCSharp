@@ -47,6 +47,18 @@ public class DncForm : Form
     readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
     readonly ToolTip tips = new();
     ControlView control;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Окно — у программы «Машинист» (тот же код): только смотреть, без пульта и режимов;
+    /// в левую панель — панель машиниста (ExtraSide).</summary>
+    public static bool DriverMode;
+    public static Func<Control> ExtraSide;
+    /// <summary>[ДОБАВЛЕНО 02.12.2026] «Машинист» на двух мониторах: сюда — рабочая область монитора кабины,
+    /// null — один монитор (панель машиниста — в левой панели окна).</summary>
+    public static Action<Rectangle?> CabScreen;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] «Машинист»: часть окна «кабина». Как у АКЖТ — одно окно на оба монитора,
+    /// у каждого монитора своя часть: на одном — схемы, на другом — кабина (во весь монитор).</summary>
+    public static Func<Control> CabFactory;
+    Control cab;
+    bool cabTwo;
 
     record SchemeEntry(string Station, string Scheme, string Text)
     {
@@ -55,7 +67,7 @@ public class DncForm : Form
 
     public DncForm()
     {
-        Text = "ДНЦ — схемы станций";
+        Text = DriverMode ? "Машинист — схемы станций" : "ДНЦ — схемы станций";   // [ИЗМЕНЕНО 01.12.2026] + «Машинист»
         Font = F;
         var wa = Screen.FromPoint(Cursor.Position).WorkingArea;
         MinimumSize = new Size(Math.Min(800, wa.Width), Math.Min(500, wa.Height));
@@ -77,6 +89,8 @@ public class DncForm : Form
         Controls.Add(main);
         Controls.Add(btnSide);
         Controls.Add(side);
+        // [ДОБАВЛЕНО 03.12.2026] кабина машиниста — добавлена последней: встаёт к самому краю окна (весь свой монитор)
+        if (DriverMode && CabFactory?.Invoke() is { } c) { cab = c; cab.Visible = false; Controls.Add(cab); }
 
         strip.Resize += (_, _) => LayoutTiles();
         strip.DragOver += (_, e) => e.Effect = e.Data!.GetDataPresent(typeof(SchemeTile)) ? DragDropEffects.Move : DragDropEffects.None;
@@ -115,7 +129,7 @@ public class DncForm : Form
             winRow.Controls.Add(b);
             return b;
         }
-        btnScreens = WinBtn("Два монитора", () => PlaceOnScreens(!spanning), "Окно на оба монитора (как у АКЖТ) или на один. Клавиша F11 — то же");
+        btnScreens = WinBtn("Два монитора", () => PlaceOnScreens(!(spanning || cabTwo)), "Окно на оба монитора (как у АКЖТ) или на один. Клавиша F11 — то же");
         WinBtn("⇄", SwapSides, "Поменять части окна местами: панель управления — на другой монитор (запоминается)");
         WinBtn("Свернуть", () => WindowState = FormWindowState.Minimized, "Свернуть окно ДНЦ");
         WinBtn("Выход", Close, "Закрыть программу ДНЦ (управление станциям вернётся)");
@@ -145,6 +159,7 @@ public class DncForm : Form
         srv.Controls.Add(bConnect);
         flow.Controls.Add(srv);
         flow.Controls.Add(lblStatus);
+        if (DriverMode && ExtraSide?.Invoke() is { } extra) flow.Controls.Add(extra);   // [ДОБАВЛЕНО 01.12.2026] панель машиниста
 
         flow.Controls.Add(Title("Схемы станций на связи"));
         lstSchemes.Width = 262;
@@ -192,7 +207,7 @@ public class DncForm : Form
         bArea.Click += (_, _) => OpenArea();
         tips.SetToolTip(bArea, "Забрать управление у всех станций в ленте: маршруты на любой станции, сквозные маршруты " +
                                "между станциями (светофор отправления на одной, путь приёма на другой), смена направления перегонов");
-        flow.Controls.Add(bArea);
+        if (!DriverMode) flow.Controls.Add(bArea);   // [ИЗМЕНЕНО 01.12.2026] у машиниста управления пультами нет
         lblZoom.Text = $"{Settings.Zoom * 100:0}%";
         flow.Controls.Add(new Label
         {
@@ -201,6 +216,8 @@ public class DncForm : Form
         });
 
         // [ДОБАВЛЕНО 18.11.2026] режим интерфейса — один у всех станций
+        if (!DriverMode)   // [ИЗМЕНЕНО 01.12.2026] режимы задаёт ДНЦ, не машинист
+        {
         flow.Controls.Add(Title("Режим станций"));
         var rbWork = new RadioButton { Text = "Медеуский (рабочий)", AutoSize = true, Checked = Settings.Mode is not ("Classic" or "Training"), Margin = new Padding(3, 2, 3, 0) };
         var rbClassic = new RadioButton { Text = "Павлодарский", AutoSize = true, Checked = Settings.Mode == "Classic", Margin = new Padding(3, 2, 3, 0) };
@@ -215,10 +232,35 @@ public class DncForm : Form
         flow.Controls.Add(rbWork);
         flow.Controls.Add(rbClassic);
         flow.Controls.Add(rbTraining);
+        // [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами — машинист (программа «Машинист»), у всех станций сразу
+        flow.Controls.Add(Title("Управление локомотивами"));
+        var rbAuto = new RadioButton { Text = "По сигналам", AutoSize = true, Checked = !Settings.Manual, Margin = new Padding(3, 2, 3, 0) };
+        var rbManual = new RadioButton { Text = "Ручное — ведёт машинист", AutoSize = true, Checked = Settings.Manual, Margin = new Padding(3, 2, 3, 0) };
+        rbAuto.CheckedChanged += (_, _) => { if (rbAuto.Checked) Net.SetManualAll(false); };
+        rbManual.CheckedChanged += (_, _) => { if (rbManual.Checked) Net.SetManualAll(true); };
+        tips.SetToolTip(rbAuto, "Локомотивы едут по показаниям светофоров, как обычно — у всех станций");
+        tips.SetToolTip(rbManual, "Локомотивы ведут машинисты в программе «Машинист»: светофоры на них не действуют — у всех станций");
+        var gDrive = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.TopDown, WrapContents = false, Margin = new Padding(0) };
+        gDrive.Controls.Add(rbAuto);
+        gDrive.Controls.Add(rbManual);
+        flow.Controls.Add(gDrive);
+        }
         flow.Controls.Add(Title("Журнал"));
 
+        // [ИЗМЕНЕНО 01.12.2026] панель прокручивается: на невысоком экране нижние разделы («Режим станций»,
+        // «Управление локомотивами») обрезались. Было: flow прямо в side (Dock = Top, без прокрутки).
+        var top = new Panel { Dock = DockStyle.Top, AutoScroll = true, BackColor = SideBg };
+        flow.Dock = DockStyle.None;
+        flow.Location = Point.Empty;
+        top.Controls.Add(flow);
+        side.Width += SystemInformation.VerticalScrollBarWidth;   // место под полосу прокрутки
+        flow.MaximumSize = new Size(side.Width - side.Padding.Horizontal - SystemInformation.VerticalScrollBarWidth, 0);   // без полосы по ширине
+        void FitTop() => top.Height = Math.Min(flow.Height + 2, Math.Max(150, side.ClientSize.Height - side.Padding.Vertical - 110));
+        side.Resize += (_, _) => FitTop();
+        flow.SizeChanged += (_, _) => FitTop();
         side.Controls.Add(lstLog);
-        side.Controls.Add(flow);
+        side.Controls.Add(top);
+        FitTop();
     }
 
     void AddLog(string m)
@@ -320,7 +362,7 @@ public class DncForm : Form
     void AddTile(string station, string scheme, bool save)
     {
         var t = new SchemeTile(station, scheme);
-        t.ControlClicked += x => { if (x.Controlled) CloseControl(); else OpenControl(x); };
+        t.ControlClicked += x => { if (DriverMode) return; if (x.Controlled) CloseControl(); else OpenControl(x); };   // [ИЗМЕНЕНО 01.12.2026] машинист не управляет
         t.Intercept = (x, act, dx, dy, btn) => control?.OnTileInput(x, act, dx, dy, btn) ?? false;
         t.CloseClicked += x =>
         {
@@ -608,6 +650,15 @@ public class DncForm : Form
                             .OrderBy(s => Math.Abs(s.Bounds.Left - primary.Bounds.Right) + Math.Abs(s.Bounds.Right - primary.Bounds.Left))
                             .FirstOrDefault();
         bool sideBySide = second != null && (second.Bounds.Left == primary.Bounds.Right || second.Bounds.Right == primary.Bounds.Left);
+        // [ИЗМЕНЕНО 03.12.2026] «Машинист» — как у АКЖТ: одно окно на оба монитора, у каждого своя часть: на одном —
+        // схемы (лента и список станций), на другом — кабина машиниста во весь монитор; какой где —
+        // Settings.CabOnPrimary (кнопка «⇄»). Было (02.12.2026): кабина — отдельным окном на втором мониторе.
+        cabTwo = DriverMode && cab != null && twoScreens && sideBySide;
+        if (!cabTwo && cab != null)
+        {
+            CabScreen?.Invoke(null);
+            cab.Visible = false;
+        }
         if (twoScreens && sideBySide)
         {
             spanning = true;
@@ -624,6 +675,15 @@ public class DncForm : Form
             BackColor = Color.FromArgb(40, 44, 52);
             Padding = Padding.Empty;
             primaryRight = primary == r;
+            if (cabTwo)   // [ДОБАВЛЕНО 03.12.2026] часть окна «кабина» — ровно на свой монитор
+            {
+                var cabMon = Settings.CabOnPrimary ? primary : second;
+                schemesRight = cabMon == l;
+                CabScreen?.Invoke(cabMon.Work);
+                cab.Dock = cabMon == l ? DockStyle.Left : DockStyle.Right;
+                cab.Width = cabMon.Work.Width;
+                cab.Visible = true;
+            }
             Bounds = spanBounds;
             ApplySpan();
         }
@@ -641,7 +701,7 @@ public class DncForm : Form
         }
         if (btnScreens != null)
         {
-            btnScreens.Text = spanning ? "Один монитор" : "Два монитора";
+            btnScreens.Text = spanning || cabTwo ? "Один монитор" : "Два монитора";
             btnScreens.Enabled = spanning || sideBySide;
         }
         ApplySide();
@@ -654,8 +714,11 @@ public class DncForm : Form
     //  части местами — значит перенести панель к другому краю окна; схемы по-прежнему идут слева направо.
     // =================================================================
     bool primaryRight;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] «Машинист»: схемы — на правом мониторе (кабина — на левом).</summary>
+    bool schemesRight;
 
-    bool PanelRight => Settings.PanelSide switch { "right" => true, "left" => false, _ => spanning && primaryRight };
+    // [ИЗМЕНЕНО 03.12.2026] у машиниста на двух мониторах панель — у внешнего края монитора схем (не рядом с кабиной)
+    bool PanelRight => Settings.PanelSide switch { "right" => true, "left" => false, _ => cabTwo ? schemesRight : spanning && primaryRight };
 
     void ApplySide()
     {
@@ -673,6 +736,14 @@ public class DncForm : Form
 
     void SwapSides()
     {
+        if (cabTwo)   // [ДОБАВЛЕНО 02.12.2026] машинист: схемы и кабина меняются мониторами (части окна — местами)
+        {
+            Settings.CabOnPrimary = !Settings.CabOnPrimary;
+            Settings.Save();
+            PlaceOnScreens(true);
+            AddLog($"Кабина машиниста — на {(Settings.CabOnPrimary ? "основном" : "втором")} мониторе");
+            return;
+        }
         Settings.PanelSide = PanelRight ? "left" : "right";
         Settings.Save();
         ApplySide();
@@ -722,7 +793,7 @@ public class DncForm : Form
     {
         if (keyData == Keys.F11)
         {
-            PlaceOnScreens(!spanning);
+            PlaceOnScreens(!(spanning || cabTwo));
             return true;
         }
         return base.ProcessCmdKey(ref msg, keyData);

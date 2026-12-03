@@ -79,6 +79,28 @@ public class VirtualTrain
     public bool NoLoco;
     /// <summary>Поезд сформирован на станции и предъявлен к осмотру / осмотрен (ПТО).</summary>
     public bool FormedHere, InspectAsked, Inspected;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Вагоны состава впереди локомотива (толкает), иначе сзади (тянет). Разворот меняет.</summary>
+    public bool WagonsAhead;
+    /// <summary>[ДОБАВЛЕНО 26.11.2026] Отцепленные вагоны на одном участке с локомотивом: этот локомотив
+    /// не проедет сквозь них в сторону LeftDir (там вагоны) — стоит, можно сцепить.</summary>
+    public VirtualTrain LeftBy;
+    public Dir LeftDir;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Состав ограждён (осмотр, Core/Shunting.cs): не трогается, маршрут на его участок не задаётся.</summary>
+    public bool Fenced;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление (машинист, Core/Driver.cs): кто ведёт (имя программы «Машинист»
+    /// на сервере, пусто — никто), едет ли (до «Стоп» или препятствия), куда смотрит кабина («вперёд» — туда).</summary>
+    public string Driver = "";
+    public bool Drive;
+    public Dir Cab;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
+    /// режиме его, как и локомотив, ведёт машинист.</summary>
+    public bool Placed;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист, Core/Driver.cs): поезд проехал поездной светофор
+    /// с запрещающим показанием — на локомотивном красный, пока не проедет следующий поездной светофор.</summary>
+    public bool AlsRed;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Скорость, которую задал машинист ползунком, км/ч (0 — не задана: участок за
+    /// StepSeconds, как раньше). 40 км/ч — участок за StepSeconds, 80 — вдвое быстрее, 20 — вдвое медленнее.</summary>
+    public int DriveKmh;
 }
 
 /// <summary>[ДОБАВЛЕНО 23.10.2026, этап 7] Вагон: номер (первая цифра — род), гружёный / порожний, куда (ПНП станции или транзит).</summary>
@@ -108,6 +130,24 @@ public class TrainSim
     public double StepSeconds = 2.0;
     /// <summary>Длина поезда в участках.</summary>
     public int Length = 2;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручной режим (задаёт ДНЦ для всех станций или «Параметры»): локомотивы ведёт машинист —
+    /// сами не трогаются, светофоры не проверяют, могут уйти на перегон и к соседу. Поезда — как раньше, по сигналам.</summary>
+    public bool ManualLocos;
+    public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — StepSeconds).</summary>
+    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? StepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, 80) : StepSeconds;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Кого может вести машинист: локомотив (маневровый, категория «локомотив») или поезд,
+    /// поставленный ДСП вручную (Placed). Поезда по расписанию — нет.</summary>
+    public static bool Drivable(VirtualTrain t) => t != null && !t.NoLoco && (t.Shunting || t.Category == "локомотив" || t.Placed);
+    /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] Подсекции: сколько единиц (локомотив, вагон) помещается на участке —
+    /// по его длине на схеме (SectionSlots, задаёт ModelHost через Ui/ShuntUi.SlotsByGeometry). Вагон не занимает участок
+    /// целиком: к нему на тот же участок может заехать маневровый (например, в тупике), если хватает длины.
+    /// Slots — если длина участка неизвестна (участка нет на схеме).</summary>
+    public int Slots = 4;
+    public Func<TrackSection, int> SectionSlots;
+    public int Capacity(TrackSection s) => SectionSlots?.Invoke(s) is int n && n > 0 ? n : Slots;
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Сколько подсекций занимает локомотив (окно «Параметры», Ui/UiSettings.cs).</summary>
+    public int LocoSlots = 1;
     int counter;
 
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Поезд уходит со схемы (на соседнюю станцию): поезд, участок, с которого
@@ -159,14 +199,15 @@ public class TrainSim
         return t;
     }
 
-    public VirtualTrain Spawn(TrackSection at, Dir dir, bool shunting = false)
+    // [ИЗМЕНЕНО 26.11.2026, третья правка] joinWagons — локомотив на участок к отцепленным вагонам, если есть свободная подсекция
+    public VirtualTrain Spawn(TrackSection at, Dir dir, bool shunting = false, bool joinWagons = false)
     {
-        if (at.Occupied)
+        if (at.Occupied && !(joinWagons && OnlyWagons(at) && SlotsFree(at) >= LocoSlots))
         {
             il.Say($"Нельзя поставить поезд: участок {at.Label} занят", LogKind.Refuse);
             return null;
         }
-        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting };
+        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed
         // чётные номера — чётное направление (→), нечётные — нечётное (←), как на ЖД
         t.Cells.Add(at);
         at.TrainCount++;
@@ -177,25 +218,71 @@ public class TrainSim
         return t;
     }
 
+    /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] Сколько подсекций участка занято: отцепленные вагоны — по вагону,
+    /// локомотив, целиком стоящий на участке, — он и его вагоны, поезд на нескольких участках — весь участок.</summary>
+    public int SlotsUsed(TrackSection s)
+    {
+        int n = 0;
+        foreach (var t in Trains.Where(t => t.Cells.Contains(s)))
+            n += t.NoLoco ? t.Consist.Count : t.Cells.Count == 1 ? LocoSlots + t.Consist.Count : Capacity(s);   // [ИЗМЕНЕНО 27.11.2026] LocoSlots
+        return n;
+    }
+
+    public int SlotsFree(TrackSection s) => Math.Max(0, Capacity(s) - SlotsUsed(s));
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] На участке только отцепленные вагоны (ни поезда, ни ручной / ложной
+    /// занятости, ни датчика, ни соседа).</summary>
+    public bool OnlyWagons(TrackSection s) =>
+        s.TrainCount > 0 && !s.ManualOcc && !s.FaultOcc && !s.HwOcc && !s.RemoteOcc &&
+        Trains.Where(t => t.Cells.Contains(s)).All(t => t.NoLoco);
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Может ли маневровый t заехать с участка from на занятый участок s и встать там у тех,
+    /// кто на нём стоит (их список; null — нельзя, стоит перед участком, как раньше): отцепленные вагоны — если хватает
+    /// подсекций; стоящий поезд, целиком на этом участке и хвостом к нам, — всегда (заезд на путь к хвосту поезда).</summary>
+    List<VirtualTrain> JoinAt(VirtualTrain t, TrackSection from, TrackSection s)
+    {
+        // [ИЗМЕНЕНО 30.11.2026] и локомотив в поездном режиме (категория «локомотив»), как Shunting.IsLoco
+        if (s.TrainCount == 0 || !(t.Shunting || t.Category == "локомотив") || t.NoLoco || s.ManualOcc || s.FaultOcc || s.HwOcc || s.RemoteOcc) return null;
+        var here = Trains.Where(x => x != t && x.Cells.Contains(s)).ToList();
+        bool train = false;
+        foreach (var x in here)
+        {
+            if (x.NoLoco) continue;
+            if (x.Fenced) return null;   // [ДОБАВЛЕНО 27.11.2026] к ограждённому составу не подъезжают
+            // [ИЗМЕНЕНО 27.11.2026] хвостом к нам — поезд направлен туда же, куда едем (было: шаг назад от поезда,
+            // а на перегоне назад хода по топологии нет — поезд считался головой к нам)
+            bool tail = (x.StopOrder || x.Waiting.Length > 0) && !x.Leaving && x.Cells.Count == 1 && x.Dir == t.Dir;
+            if (!tail) return null;
+            train = true;
+        }
+        return train || SlotsFree(s) >= LocoSlots + (t.WagonsAhead ? t.Consist.Count : 0) ? here : null;
+    }
+
     /// <summary>Поезд, который стоит (или частично стоит) на участке, — для ПКМ по схеме.</summary>
     public VirtualTrain At(TrackSection s) => Trains.FirstOrDefault(t => !t.Leaving && t.Cells.Contains(s));
 
     /// <summary>[ДОБАВЛЕНО 20.10.2026, этап 3] Поезд по номеру (null — нет на схеме или уходит).</summary>
     public VirtualTrain Find(int number) => Trains.FirstOrDefault(t => !t.Leaving && t.Number == number);
 
-    /// <summary>[ДОБАВЛЕНО 20.10.2026] Развернуть поезд: голова и хвост меняются местами, направление — на обратное.</summary>
+    /// <summary>[ДОБАВЛЕНО 20.10.2026] Развернуть поезд: голова и хвост меняются местами, направление — на обратное.
+    /// [ИЗМЕНЕНО 26.11.2026, третья правка] Это СМЕНА НАПРАВЛЕНИЯ движения (развернуть поезд физически нельзя):
+    /// у каждого поезда своя, локомотив остаётся у своего конца состава — тянул вагоны, теперь толкает (WagonsAhead).</summary>
     public bool Reverse(VirtualTrain t)
     {
         if (t.Leaving)
         {
-            il.Say($"Поезд №{t.Number} уже уходит со схемы — развернуть нельзя", LogKind.Refuse);
+            il.Say($"Поезд №{t.Number} уже уходит со схемы — сменить направление нельзя", LogKind.Refuse);
             return false;
         }
         t.Cells.Reverse();
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
+        if (t.Consist.Count > 0) t.WagonsAhead = !t.WagonsAhead;   // [ДОБАВЛЕНО 26.11.2026]
+        t.AlsRed = false;   // [ДОБАВЛЕНО 03.12.2026] другая кабина — локомотивный светофор снова по светофору впереди
         t.Timer = 0;
-        t.Waiting = "";
-        il.Say($"Поезд №{t.Number} развёрнут: теперь едет {(t.Dir == Dir.Right ? "→" : "←")}", LogKind.Train);
+        // [ИЗМЕНЕНО 30.11.2026] стоял — так и стоит до следующего шага (было: причина стиралась, и 2 с поезд считался
+        // движущимся — «Отцепиться» отвечало «состав движется»)
+        t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";
+        il.Say($"Поезд №{t.Number} сменил направление: теперь едет {(t.Dir == Dir.Right ? "→" : "←")}", LogKind.Train);
         il.NotifyChanged();
         return true;
     }
@@ -205,8 +292,19 @@ public class TrainSim
     {
         if (t.Shunting == shunting) return;
         t.Shunting = shunting;
-        t.Waiting = "";
+        t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";   // [ИЗМЕНЕНО 30.11.2026] как в Reverse
         il.Say($"Поезд №{t.Number}: режим — {t.ModeText}", LogKind.Train);
+        il.NotifyChanged();
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Убрать со схемы один поезд (ПКМ по поезду): участки освобождаются.</summary>
+    public void Remove(VirtualTrain t)
+    {
+        if (!Trains.Remove(t)) return;
+        foreach (var c in t.Cells) c.TrainCount = Math.Max(0, c.TrainCount - 1);
+        foreach (var x in Trains.Where(x => x.LeftBy == t)) x.LeftBy = null;
+        il.Say($"Поезд №{t.Number} убран со схемы", LogKind.Train);
+        il.ComputeAspects();
         il.NotifyChanged();
     }
 
@@ -233,6 +331,29 @@ public class TrainSim
             {
                 t.Timer = 0;
                 t.Waiting = $"вагоны без локомотива на {t.Head?.Label}";
+                continue;
+            }
+            if (t.Fenced && !t.Leaving)   // [ДОБАВЛЕНО 27.11.2026] ограждён для осмотра — стоит
+            {
+                t.Timer = 0;
+                Wait(t, $"стоит на {t.Head?.Label}: состав ограждён (осмотр) — снимите ограждение");
+                continue;
+            }
+            if (IsManual(t) && !t.Leaving)   // [ДОБАВЛЕНО 01.12.2026] ручное управление: едет только по команде машиниста
+            {
+                if (!t.Drive || t.StopOrder)
+                {
+                    t.Timer = 0;
+                    Wait(t, t.StopOrder ? $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи"
+                                        : $"стоит на {t.Head?.Label}: ручное управление — ждёт машиниста");
+                    continue;
+                }
+                t.Timer += dt;
+                if (t.Timer + 1e-6 < ManualStep(t)) continue;   // [ИЗМЕНЕНО 03.12.2026] скорость — ползунком машиниста
+                t.Timer = 0;
+                var before = t.Head;
+                Advance(t);
+                if (!t.Leaving && t.Head == before) t.Drive = false;   // препятствие — встал; машинисту снова «Вперёд» / «Назад»
                 continue;
             }
             if (t.StopOrder && !t.Leaving)   // [ДОБАВЛЕНО 23.10.2026, этап 4] «Остановка» по радиосвязи
@@ -272,6 +393,15 @@ public class TrainSim
         }
 
         var head = t.Head;
+        // [ДОБАВЛЕНО 26.11.2026] отцепленные на этом же участке вагоны — с той стороны, куда едем: сквозь них не проехать
+        // [ИЗМЕНЕНО 26.11.2026, вторая правка] и сквозь поезд, к которому прицепил вагоны (Shunting.AttachToTrain)
+        if (Trains.FirstOrDefault(g => g != t && g.LeftBy == t && g.LeftDir == t.Dir && g.Cells.Contains(head)) is { } near)
+        {
+            Wait(t, near.NoLoco ? $"стоит на {head.Label}: подъехал к вагонам на {head.Label} — можно сцепить"
+                  : t.Consist.Count > 0 && t.WagonsAhead ? $"стоит на {head.Label}: подал вагоны к поезду на {head.Label} — можно прицепить к поезду"
+                                : $"стоит: впереди на {head.Label} другой поезд");
+            return;
+        }
         var step = next(head, t.Dir);
         if (step == null && TryCut(t, head) is { } cut) step = cut;   // [ДОБАВЛЕНО 21.10.2026, этап 6] взрез
         if (step == null)
@@ -280,7 +410,7 @@ public class TrainSim
             return;
         }
 
-        if (step.Signal != null && step.Signal.Dir == t.Dir)
+        if (step.Signal != null && step.Signal.Dir == t.Dir && !IsManual(t))   // [ИЗМЕНЕНО 01.12.2026] ручной — без светофоров
         {
             var why = SignalStop(t, step);
             if (why != null && step.Signal.Kind != SignalKind.Neighbor && Permit?.Invoke(t, step) == true) why = null;   // [ДОБАВЛЕНО 23.10.2026, этап 4] приказ, бланк
@@ -310,7 +440,7 @@ public class TrainSim
             return;
         }
 
-        if (step.Exit && t.Shunting)
+        if (step.Exit && t.Shunting && !IsManual(t))   // [ИЗМЕНЕНО 01.12.2026] ручной локомотив уходит и к соседу
         {
             Wait(t, $"стоит на {head.Label}: маневровый состав не уходит со станции ({step.ExitName})");
             return;
@@ -332,11 +462,20 @@ public class TrainSim
         }
 
         var nextSec = step.Section;
-        if (nextSec.TrainCount > 0)
+        // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: маневровый заезжает на участок к отцепленным вагонам, если там
+        // хватает места ему (и вагонам, которые он толкает), — и встаёт у вагонов (сквозь них не едет: LeftBy, LeftDir)
+        // [ИЗМЕНЕНО 27.11.2026] и на путь к хвосту стоящего поезда (JoinAt)
+        var joinGroups = JoinAt(t, head, nextSec);
+        if (nextSec.TrainCount > 0 && joinGroups == null)
         {
             // [ДОБАВЛЕНО 23.10.2026, этап 7] маневровый подъезжает к отцепленным вагонам — дальше сцепка (Core/Shunting.cs)
             bool wagons = t.Shunting && Trains.Where(x => x.Cells.Contains(nextSec)).All(x => x.NoLoco);
-            Wait(t, wagons ? $"стоит на {head.Label}: подъехал к вагонам на {nextSec.Label} — можно сцепить"
+            // [ИЗМЕНЕНО 26.11.2026, вторая правка] маневровый подал вагоны к поезду — можно прицепить их к поезду
+            bool toTrain = !wagons && t.Shunting && t.Consist.Count > 0 && t.WagonsAhead;
+            bool fenced = Trains.Any(x => x.Fenced && x.Cells.Contains(nextSec));   // [ДОБАВЛЕНО 27.11.2026]
+            Wait(t, fenced ? $"стоит: впереди на {nextSec.Label} ограждённый состав (осмотр)"
+                   : wagons ? $"стоит на {head.Label}: подъехал к вагонам на {nextSec.Label} — можно сцепить"
+                   : toTrain ? $"стоит на {head.Label}: подал вагоны к поезду на {nextSec.Label} — можно прицепить к поезду"
                            : $"стоит: впереди на {nextSec.Label} другой поезд");
             return;
         }
@@ -354,10 +493,15 @@ public class TrainSim
             return;
         }
 
+        // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор: проехал поездной светофор — красный, если он был запрещающим
+        if (step.Signal != null && step.Signal.Dir == t.Dir && !step.Signal.IsShuntOnly)
+            t.AlsRed = !t.Shunting && Driver.AlsCode(step.Signal.Aspect) == "ry";
         t.Waiting = "";
         t.Dir = step.Dir;
         t.Cells.Insert(0, nextSec);
         nextSec.TrainCount++;
+        if (joinGroups != null)   // [ДОБАВЛЕНО 26.11.2026, третья правка] вагоны на этом участке — впереди по ходу
+            foreach (var g in joinGroups) { g.LeftBy = t; g.LeftDir = t.Dir; }
         if (t.Cells.Count > Length)
         {
             var tail = t.Cells[^1];
@@ -367,6 +511,25 @@ public class TrainSim
         il.ComputeAspects();   // автоблокировка реагирует сразу, как рельсовая цепь
         il.NotifyChanged();
         if (t.BackSteps > 0 && --t.BackSteps == 0) BackedUp?.Invoke(t);   // [ДОБАВЛЕНО 23.10.2026, этап 4] осаживание закончено
+    }
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист): ближайший светофор впереди по ходу поезда —
+    /// по тем же шагам топологии, по которым поезд едет (через стрелки, как они стоят сейчас). trainOnly — только
+    /// поездные (маневровые пропускаются). null — впереди светофора нет (упор, уход со схемы, стрелка не по ходу).</summary>
+    public RailSignal SignalAhead(VirtualTrain t, bool trainOnly, int max = 40)
+    {
+        var sec = t.Head;
+        var dir = t.Dir;
+        for (int i = 0; sec != null && i < max; i++)
+        {
+            var step = next(sec, dir);
+            if (step == null) return null;
+            if (step.Signal != null && step.Signal.Dir == dir && !(trainOnly && step.Signal.IsShuntOnly)) return step.Signal;
+            if (step.Exit || step.Buffer || step.Section == null) return null;
+            sec = step.Section;
+            dir = step.Dir;
+        }
+        return null;
     }
 
     /// <summary>Почему поезд не может проехать светофор попутного направления (null — может).
@@ -379,8 +542,10 @@ public class TrainSim
         if (t.KeyLine != null && a == Aspect.Dark) return null;
         // Маневровый светофор внутри заданного маршрута состав не касается (он остаётся синим):
         // поездной проезжает его в поездном маршруте, маневровый — в маневровом.
+        // [ИЗМЕНЕНО 27.11.2026] кроме светофора, с которого этот маршрут начинается: перед ним ждут открытия (было —
+        // состав уезжал, едва маршрут замкнулся, светофор уже не открывался и маршрут не размыкался за ним никогда)
         bool shuntInRoute = s.IsShuntOnly && step.Section != null && step.Section.LockedBy != null &&
-                            step.Section.LockedBy.Shunting == t.Shunting;
+                            step.Section.LockedBy.Shunting == t.Shunting && step.Section.LockedBy.Start != s;
         if (shuntInRoute) return null;
         // [ДОБАВЛЕНО 13.11.2026] горочный и его повторитель: роспуск (жёлтый, жёлтый и зелёный, зелёный) — для любого состава
         if ((s.Hump != null || s.RepeatOf != null) && a is Aspect.Yellow or Aspect.YellowGreen or Aspect.Green) return null;

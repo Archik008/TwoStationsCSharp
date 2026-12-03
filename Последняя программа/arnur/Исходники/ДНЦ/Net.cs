@@ -84,6 +84,9 @@ public class StationRt
     /// <summary>Режим интерфейса станции (Work, Classic…), как она сообщила; когда последний раз просили сменить.</summary>
     public string Mode = "";
     public long ModeSentAt;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление локомотивами у станции (как она сообщила); когда последний раз просили.</summary>
+    public bool? Manual;
+    public long ManualSentAt;
     /// <summary>Кнопки пульта (последний ответ с ui), null — не просили.</summary>
     public List<UiItem> Ui;
     /// <summary>[ДОБАВЛЕНО 18.11.2026] Набор маршрута начат: схема и светофор начала.</summary>
@@ -101,8 +104,15 @@ public class StationRt
 
 public static class Net
 {
-    public const string Me = "dnc";
+    // [ИЗМЕНЕНО 01.12.2026] не const: файл берёт и программа «Машинист» (Me = "drv-…", Admin = false)
+    public static string Me = "dnc";
+    public static string MyName = "ДНЦ";
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] ДНЦ (true) задаёт станциям режимы; «Машинист» (false) только смотрит.</summary>
+    public static bool Admin = true;
     const string Teacher = "teacher";
+
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Не станция: преподаватель, ДНЦ, программы «Машинист».</summary>
+    static bool NotStation(string id) => id == Me || id == Teacher || id == "dnc" || id.StartsWith("drv-");
 
     public static readonly Dictionary<string, StationRt> Stations = new();
 
@@ -129,7 +139,7 @@ public static class Net
         {
             started = true;
             DispatchLink.StationId = Me;
-            DispatchLink.StationName = "ДНЦ";
+            DispatchLink.StationName = MyName;   // [ИЗМЕНЕНО 01.12.2026] было "ДНЦ"
             DispatchLink.Log += (m, _) => Say(m);
             DispatchLink.PeersChanged += OnPeers;
             DispatchLink.StatusChanged += () => Changed?.Invoke();
@@ -152,14 +162,14 @@ public static class Net
     {
         foreach (var (id, p) in DispatchLink.Peers)
         {
-            if (id == Me || id == Teacher) continue;
+            if (NotStation(id)) continue;   // [ИЗМЕНЕНО 01.12.2026] было: id == Me || id == Teacher (машинисты — не станции)
             if (!Stations.TryGetValue(id, out var st)) Stations[id] = st = new StationRt { Id = id };
             if (p.Name.Length > 0) st.Name = p.Name;
             if (st.Online != p.Online)
             {
                 Say($"Станция «{st.Title}» {(p.Online ? "на связи" : "отключилась")}");
                 st.Online = p.Online;
-                if (st.Online) { SendMode(st); RequestInfo(id, false); }
+                if (st.Online) { SendMode(st); SendManual(st); RequestInfo(id, false); }   // [ИЗМЕНЕНО 01.12.2026] + ручное управление
                 else st.Control = false;
             }
         }
@@ -233,6 +243,7 @@ public static class Net
     /// <summary>[ДОБАВЛЕНО 18.11.2026] Режим интерфейса — один у всех станций (Settings.Mode).</summary>
     static void SendMode(StationRt st)
     {
+        if (!Admin) return;   // [ДОБАВЛЕНО 01.12.2026] «Машинист» режимы не задаёт
         st.ModeSentAt = Environment.TickCount64;
         Send(st.Id, new { kind = "t_mode", mode = Settings.Mode });
     }
@@ -244,6 +255,22 @@ public static class Net
         Settings.Save();
         foreach (var st in Stations.Values.Where(s => s.Online)) SendMode(st);
         Say($"Режим станций: {ModeName(mode)}");
+    }
+
+    // ---- [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами (машинист) — одно у всех станций ----
+    static void SendManual(StationRt st)
+    {
+        if (!Admin) return;
+        st.ManualSentAt = Environment.TickCount64;
+        Send(st.Id, new { kind = "d_mode", manual = Settings.Manual });
+    }
+
+    public static void SetManualAll(bool on)
+    {
+        Settings.Manual = on;
+        Settings.Save();
+        foreach (var st in Stations.Values.Where(s => s.Online)) SendManual(st);
+        Say($"Управление локомотивами: {(on ? "ручное — ведёт машинист" : "по сигналам")}");
     }
 
     public static string ModeName(string mode) => mode switch { "Classic" => "Павлодарский", "Training" => "Учебный", _ => "Медеуский (рабочий)" };   // [ИЗМЕНЕНО 27.11.2026] + учебный
@@ -359,6 +386,9 @@ public static class Net
                     : new()
             };
         if (st.Mode.Length > 0 && st.Mode != Settings.Mode && Environment.TickCount64 - st.ModeSentAt > 3000) SendMode(st);
+        // [ДОБАВЛЕНО 01.12.2026] ручное управление у станции другое — ставим, как у ДНЦ (не чаще раза в 3 с)
+        st.Manual = d.TryGetProperty("manual", out var mn) && mn.ValueKind is JsonValueKind.True or JsonValueKind.False ? mn.GetBoolean() : null;
+        if (st.Manual is bool sm && sm != Settings.Manual && Environment.TickCount64 - st.ManualSentAt > 3000) SendManual(st);
         st.Control = Bool(d, "control");
         if (d.TryGetProperty("bg", out var bg) && bg.TryGetInt32(out var bgv)) st.Bg = Color.FromArgb(255, Color.FromArgb(bgv));
         if (d.TryGetProperty("ui", out var ue) && ue.ValueKind == JsonValueKind.Array)

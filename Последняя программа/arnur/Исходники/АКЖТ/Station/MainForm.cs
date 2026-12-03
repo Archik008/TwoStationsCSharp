@@ -45,7 +45,7 @@ class MainForm : Form
 
     public MainForm()
     {
-        Text = "Станция АКЖТ + путевой пост";
+        Text = "Станция АКЖТ + путевой пост" + DispatchLink.RoomTitle;    // [26.11.2026] « · комната 3» от пускателя
         BackColor = Bg;
         Font = new Font("Bahnschrift", 10f);
         MinimumSize = new Size(1200, 780);

@@ -1,0 +1,44 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- [ДОБАВЛЕНО 01.12.2026] Программа «Машинист»: видит все станции, как ДНЦ (тот же код ленты схем), без пульта;
+       только кнопки машиниста — вперёд / назад / стоп, прицепить / отцепить, добавить / убрать вагон.
+       Команды принимает Core/Driver.cs программ станций (ручное управление включает ДНЦ). -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>disable</Nullable>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DriverApp</RootNamespace>
+    <AssemblyName>Driver</AssemblyName>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+  </PropertyGroup>
+
+  <!-- Окно и лента схем — файлы программы «ДНЦ» (ссылками), кроме её Program.cs -->
+  <ItemGroup>
+    <Compile Include="..\ДНЦ\*.cs" Exclude="..\ДНЦ\Program.cs" Link="Dnc\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Связь с сервером — те же файлы, что у программ станций -->
+  <ItemGroup>
+    <Compile Include="..\АКЖТ\Station\Core\Model.cs" Link="Shared\Model.cs" />
+    <Compile Include="..\АКЖТ\Station\Core\DispatchLink.cs" Link="Shared\DispatchLink.cs" />
+  </ItemGroup>
+
+  <!-- языки интерфейса ru / kk / en — общие файлы перевода Алгабаса -->
+  <ItemGroup>
+    <Compile Include="..\Алгабас\Algabas\Core\Lang.cs" Link="Shared\Lang.cs" />
+    <Compile Include="..\Алгабас\Algabas\Ui\LangUi.cs" Link="Shared\LangUi.cs" />
+    <EmbeddedResource Include="..\Алгабас\Algabas\Lang\Strings.kk.json" Link="Lang\Strings.kk.json" LogicalName="Strings.kk.json" WithCulture="false" />
+    <EmbeddedResource Include="..\Алгабас\Algabas\Lang\Strings.en.json" Link="Lang\Strings.en.json" LogicalName="Strings.en.json" WithCulture="false" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Общее\DevelopersForm.cs" Link="Shared\DevelopersForm.cs" />
+  </ItemGroup>
+
+  <!-- [ДОБАВЛЕНО 02.12.2026] пульт машиниста на Arduino (COM-порт, Pult.cs) -->
+  <ItemGroup>
+    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
+  </ItemGroup>
+</Project>

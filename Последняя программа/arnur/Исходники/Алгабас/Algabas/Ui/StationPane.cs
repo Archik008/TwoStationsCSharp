@@ -233,9 +233,14 @@ class StationPane : UserControl
             bTrain = PinkButton("Поезд ▾", () => VirtualTrainMenu().Show(bTrain, new Point(0, bTrain.Height)));
             bTrain.BackColor = Color.FromArgb(40, 110, 170);
             tips.SetToolTip(bTrain, "Виртуальный поезд: от соседней станции или на выбранный путь, убрать все поезда.\n" +
-                                    "Ещё — ПКМ по свободному участку схемы. Развернуть, сделать маневровым — ПКМ по поезду.");
+                                    "Ещё — ПКМ по свободному участку схемы. Сменить направление, сделать маневровым — ПКМ по поезду.");
             headerButtons.Controls.Add(bTrain);
         }
+        // [ДОБАВЛЕНО 27.11.2026] ГГС — оповещение пассажиров и работников
+        var bPa = PinkButton("ГГС", () => RadioUi.OpenPa(this));
+        bPa.BackColor = Color.FromArgb(40, 110, 170);
+        tips.SetToolTip(bPa, "Громкоговорящая связь: оповестить пассажиров и работников станции о прибытии, пропуске, отправлении поезда");
+        headerButtons.Controls.Add(bPa);
         headerButtons.Controls.Add(PinkButton("Отмена набора", Scheme.CancelSelection));   // [ДОБАВЛЕНО 20.10.2026]
         headerButtons.Controls.Add(PinkButton("Отменить маршрут", () => IL.CancelLast(View.Routes)));
         top.Controls.Add(title, 0, 0);

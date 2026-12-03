@@ -69,7 +69,309 @@ public static class ShuntUi
         m.Items.Add(new ToolStripMenuItem($"Вагоны без локомотива на {g.Head?.Label}: {g.Consist.Count}, башмаков {have} из {need}") { Enabled = false });
         m.Items.Add(new ToolStripSeparator());
         m.Items.Add("Натурный лист, тормозные башмаки…", null, (_, _) => OpenShunt(g, owner));
+        // [ДОБАВЛЕНО 26.11.2026] добавить вагон к этим, убрать поставленные вагоны
+        if (g.Head is { } at)
+        {
+            m.Items.Add(new ToolStripSeparator());
+            m.Items.Add("Добавить грузовой вагон", null, (_, _) => Shunting.PlaceWagon(at, false));
+            m.Items.Add("Добавить пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(at, true));
+            // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: локомотив на этот же участок, если хватает длины
+            if (ModelHost.Model.Trains.OnlyWagons(at) && ModelHost.Model.Trains.SlotsFree(at) >= ModelHost.Model.Trains.LocoSlots)
+            {
+                m.Items.Add("Поставить локомотив сюда ←", null, (_, _) => Shunting.PlaceLoco(at, Dir.Left));
+                m.Items.Add("Поставить локомотив сюда →", null, (_, _) => Shunting.PlaceLoco(at, Dir.Right));
+            }
+            m.Items.Add("Убрать вагоны со схемы", null, (_, _) => Shunting.RemoveGroup(g));
+        }
         return m;
+    }
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 26.11.2026] ЛОКОМОТИВЫ И ВАГОНЫ НА СХЕМЕ, ПОДСКАЗКИ «ПРИЦЕПИТЬСЯ» / «ОТЦЕПИТЬСЯ»
+    //  Схема (Ui/SchemePanel.cs; у АКЖТ — свой SchemePanel.cs) зовёт отсюда: AddPlaceItems — ПКМ по свободному участку,
+    //  AddLocoItems — ПКМ по маневровому, DrawWagonStrip и DrawHints — при рисовании поездов, HintAt и HintClick — мышь.
+    // =================================================================
+
+    /// <summary>Какая подсказка: прицепиться к вагонам, отцепиться, [ДОБАВЛЕНО 26.11.2026, вторая правка] прицепить вагоны к поезду.</summary>
+    public enum HintKind { Couple, Uncouple, ToTrain }
+
+    /// <summary>Подсказка на схеме у ярлыка локомотива и где она нарисована.</summary>
+    public record struct Hint(VirtualTrain Train, HintKind Kind, RectangleF Rect);
+
+    /// <summary>[ДОБАВЛЕНО 26.11.2026, третья правка] Длина подсекции (одна единица — локомотив или вагон) в точках схемы.
+    /// [ИЗМЕНЕНО 27.11.2026] было 50 (тупик 6П АКЖТ — 2, путь II — 11), стало 20 — подобрано на макете АКЖТ:
+    /// тупик 6П — 6, путь II — 29, стрелочные — 5–8; у Алгабаса пути станции — около 30, тупик М6Т — 5
+    /// (у Алгабаса — с 30.11.2026). В «Станции по схеме» клетка редактора — 70 точек.</summary>
+    public const float SlotLength = 20;
+
+    /// <summary>Сколько подсекций в участке — по длине его кусков на схеме (стрелочный — по прямой ветке); 0 — участка нет на схеме.</summary>
+    public static int SlotsByGeometry(TrackSection s, SchemeGeometry geo)
+    {
+        double straight = 0, all = 0;
+        foreach (var p in geo.Pieces.Where(p => p.SectionId == s.Id))
+        {
+            double len = 0;
+            for (int i = 0; i < p.Pts.Length - 1; i++)
+                len += Math.Sqrt((p.Pts[i + 1].X - p.Pts[i].X) * (p.Pts[i + 1].X - p.Pts[i].X) + (p.Pts[i + 1].Y - p.Pts[i].Y) * (p.Pts[i + 1].Y - p.Pts[i].Y));
+            all += len;
+            if (p.SwitchId == null || p.StraightBranch) straight += len;
+        }
+        double l = straight > 0 ? straight : all;
+        return l <= 0 ? 0 : Math.Clamp((int)Math.Round(l / SlotLength), 1, 40);
+    }
+
+    /// <summary>Для TrainSim.SectionSlots: подсекции по схемам программы (первая, где участок нарисован).</summary>
+    public static Func<TrackSection, int> SlotsBy(params Func<SchemeGeometry>[] geos) =>
+        s => geos.Select(g => g() is { } geo ? SlotsByGeometry(s, geo) : 0).FirstOrDefault(n => n > 0);
+
+    // ---- [ДОБАВЛЕНО 27.11.2026] подсекции на схеме: красным — только занятая часть участка ----
+
+    /// <summary>Участок занят только маневровыми и отцепленными вагонами (они стоят) и не целиком: какая доля занята
+    /// (frac), с какого конца (from: упор тупика, иначе сторона вагонов, иначе голова локомотива), сколько подсекций.
+    /// Поезд, ручная / ложная занятость, датчик, сосед, проход участка — участок целиком (false).</summary>
+    public static bool PartOccupied(TrackSection s, out float frac, out Dir from, out int cap, TrainSim sim = null)
+    {
+        frac = 1; from = Dir.Right; cap = 0;
+        sim ??= ModelHost.Model?.Trains;
+        if (sim == null || s.TrainCount == 0 || s.ManualOcc || s.FaultOcc || s.HwOcc || s.RemoteOcc) return false;
+        var here = sim.Trains.Where(t => t.Cells.Contains(s)).ToList();
+        // [ИЗМЕНЕНО 27.11.2026] и локомотив, сделанный поездным (категория «локомотив»): его длина известна
+        if (here.Count == 0 || here.Any(t => !t.NoLoco && (!(t.Shunting || t.Category == "локомотив") || t.Cells.Count > 1 || t.Leaving))) return false;
+        cap = sim.Capacity(s);
+        int used = sim.SlotsUsed(s);
+        if (cap <= 1 || used >= cap) return false;
+        frac = used / (float)cap;
+        var g = here.FirstOrDefault(t => t.NoLoco && t.LeftBy != null);
+        from = sim.Peek(s, Dir.Left)?.Buffer == true ? Dir.Left
+             : sim.Peek(s, Dir.Right)?.Buffer == true ? Dir.Right
+             : g != null ? g.LeftDir
+             : here.FirstOrDefault(t => !t.NoLoco)?.Dir ?? Dir.Right;
+        return true;
+    }
+
+    /// <summary>Нарисовать кусок участка с подсекциями: весь — цветом free, занятая часть — occ, деления подсекций.
+    /// Только участок из одного куска без стрелки; false — не подходит, рисуйте как обычно.</summary>
+    public static bool DrawPartOccupied(Graphics g, SchemeGeometry geo, TrackPiece p, TrackSection s, Color free, Color occ, float width)
+    {
+        if (p.SwitchId != null || p.Pts.Length < 2 || geo.Pieces.Count(x => x.SectionId == p.SectionId) != 1) return false;
+        if (!PartOccupied(s, out float f, out var from, out int cap)) return false;
+        bool startLeft = p.Pts[0].X <= p.Pts[^1].X;
+        bool fromStart = (from == Dir.Left) == startLeft;
+        using (var pen = new Pen(free, width)) g.DrawLines(pen, p.Pts);
+        var part = fromStart ? LinePart(p.Pts, 0, f) : LinePart(p.Pts, 1 - f, 1);
+        if (part.Length >= 2) using (var pen = new Pen(occ, width)) g.DrawLines(pen, part);
+        using var tick = new Pen(Color.FromArgb(150, 40, 40, 40), 1.2f);
+        for (int k = 1; k < cap; k++)
+        {
+            var seg = LinePart(p.Pts, k / (float)cap - 0.001f, k / (float)cap + 0.001f);
+            if (seg.Length < 2) continue;
+            float dx = seg[^1].X - seg[0].X, dy = seg[^1].Y - seg[0].Y, len = MathF.Sqrt(dx * dx + dy * dy);
+            if (len <= 0) continue;
+            float nx = -dy / len * (width / 2 + 2), ny = dx / len * (width / 2 + 2);
+            g.DrawLine(tick, seg[0].X - nx, seg[0].Y - ny, seg[0].X + nx, seg[0].Y + ny);
+        }
+        return true;
+    }
+
+    /// <summary>Часть ломаной между долями её длины a и b (0 — начало, 1 — конец).</summary>
+    public static PointF[] LinePart(PointF[] pts, float a, float b)
+    {
+        var lens = new float[pts.Length - 1];
+        float total = 0;
+        for (int i = 0; i < lens.Length; i++)
+        {
+            float dx = pts[i + 1].X - pts[i].X, dy = pts[i + 1].Y - pts[i].Y;
+            lens[i] = MathF.Sqrt(dx * dx + dy * dy);
+            total += lens[i];
+        }
+        if (total <= 0) return Array.Empty<PointF>();
+        float da = Math.Clamp(a, 0, 1) * total, db = Math.Clamp(b, 0, 1) * total;
+        var res = new List<PointF>();
+        float acc = 0;
+        for (int i = 0; i < lens.Length; i++)
+        {
+            float s0 = acc, s1 = acc + lens[i];
+            acc = s1;
+            if (s1 < da || s0 > db || lens[i] <= 0) continue;
+            PointF At(float d) { float t = (d - s0) / lens[i]; return new PointF(pts[i].X + (pts[i + 1].X - pts[i].X) * t, pts[i].Y + (pts[i + 1].Y - pts[i].Y) * t); }
+            if (res.Count == 0) res.Add(At(Math.Max(da, s0)));
+            res.Add(At(Math.Min(db, s1)));
+        }
+        return res.ToArray();
+    }
+
+    /// <summary>ПКМ по свободному участку: «Поставить локомотив / вагон».</summary>
+    public static void AddPlaceItems(ContextMenuStrip m, TrackSection sec)
+    {
+        var put = new ToolStripMenuItem("Поставить локомотив / вагон");
+        put.DropDownItems.Add("локомотив ←", null, (_, _) => Shunting.PlaceLoco(sec, Dir.Left));
+        put.DropDownItems.Add("локомотив →", null, (_, _) => Shunting.PlaceLoco(sec, Dir.Right));
+        put.DropDownItems.Add(new ToolStripSeparator());
+        put.DropDownItems.Add("грузовой вагон", null, (_, _) => Shunting.PlaceWagon(sec, false));
+        put.DropDownItems.Add("пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(sec, true));
+        m.Items.Add(put);
+    }
+
+    /// <summary>ПКМ по маневровому: ехать / остановиться (по радиосвязи), прицепиться, отцепиться.</summary>
+    public static void AddLocoItems(ContextMenuStrip m, VirtualTrain t, Control owner)
+    {
+        if (!Shunting.IsLoco(t)) return;   // [ИЗМЕНЕНО 30.11.2026] было !t.Shunting — и поездной локомотив
+        m.Items.Add(new ToolStripSeparator());
+        if (t.StopOrder) m.Items.Add("Ехать (по радиосвязи «Продолжайте движение»)", null, (_, _) => Radio.Go(t, t.Number));
+        else m.Items.Add("Остановиться (по радиосвязи)", null, (_, _) => Radio.Stop(t, t.Number));
+        // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: вагон на участок к стоящему локомотиву, если хватает длины
+        if (t.Head is { } at && t.Cells.Count == 1 && Shunting.Standing(t) && ModelHost.Model.Trains.SlotsFree(at) >= 1)
+        {
+            var put = new ToolStripMenuItem($"Поставить вагон на {at.Label} (рядом с локомотивом)");
+            put.DropDownItems.Add("грузовой вагон", null, (_, _) => Shunting.PlaceWagon(at, false));
+            put.DropDownItems.Add("пассажирский вагон", null, (_, _) => Shunting.PlaceWagon(at, true));
+            m.Items.Add(put);
+        }
+        // [ДОБАВЛЕНО 02.12.2026] ручное управление: прицепку и отцепку вагонов делает только машинист (программа «Машинист»)
+        if (ByDriver)
+        {
+            if (Shunting.CanCouple(t) || Shunting.CanAttach(t) || Shunting.CanUncouple(t))
+                m.Items.Add(new ToolStripMenuItem("Прицепка и отцепка вагонов — у машиниста (ручное управление)") { Enabled = false });
+            return;
+        }
+        if (Shunting.CanCouple(t)) m.Items.Add("Прицепиться к вагонам", null, (_, _) => Couple(t, owner));
+        if (Shunting.CanAttach(t))   // [ДОБАВЛЕНО 26.11.2026, вторая правка]
+            m.Items.Add($"Прицепить вагоны к поезду №{Shunting.TrainNear(t).Number}", null, (_, _) => Attach(t, owner));
+        if (Shunting.CanUncouple(t))
+        {
+            var un = new ToolStripMenuItem("Отцепиться");
+            FillUncouple(un.DropDownItems, t, owner);
+            m.Items.Add(un);
+        }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 02.12.2026] Ручное управление включено (ДНЦ или «Параметры»): прицепка и отцепка вагонов —
+    /// только у машиниста, у ДСП их нет (меню, подсказки на схеме, «Сцеп» / «Расцеп» в маневровых работах).</summary>
+    public static bool ByDriver => StationApp.Core.Driver.Manual;
+    public const string ByDriverWhy = "прицепку и отцепку вагонов выполняет машинист (ручное управление)";
+
+    static void Couple(VirtualTrain t, Control owner)
+    {
+        var err = Shunting.Couple(t);
+        if (err != null) { MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Маневровая работа")); return; }
+        t.StopOrder = true;   // сцепились — стоит, ждёт указания «Ехать»
+    }
+
+    static void Attach(VirtualTrain t, Control owner)
+    {
+        var err = Shunting.AttachToTrain(t);
+        if (err != null) MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Маневровая работа"));
+    }
+
+    /// <summary>Выбор вагона, с которого отцепить: вагоны от локомотива по порядку.</summary>
+    static void FillUncouple(ToolStripItemCollection items, VirtualTrain t, Control owner)
+    {
+        items.Add(new ToolStripMenuItem($"Отцепить от №{t.Number} — с какого вагона (вагоны от локомотива):") { Enabled = false });
+        items.Add(new ToolStripSeparator());
+        for (int i = 0; i < t.Consist.Count; i++)
+        {
+            int idx = i;
+            var w = t.Consist[i];
+            int n = t.Consist.Count - i;
+            items.Add($"с {i + 1}-го: {w.Number} ({Shunting.KindTitle(w.Kind)}) — отцепить {n} ваг.", null, (_, _) =>
+            {
+                var err = Shunting.Uncouple(t, idx);
+                if (err != null) MessageBox.Show(owner.FindForm(), L.T("Нельзя: " + err), L.T("Маневровая работа"));
+            });
+        }
+    }
+
+    /// <summary>Полоска вагонов под ярлыком: коричневые — грузовые, зелёные — пассажирские (до 12, дальше «…»).
+    /// [ИЗМЕНЕНО 26.11.2026, третья правка] у любого состава с натурным листом — и у поездного (было: только маневровый
+    /// и отцепленные вагоны, и после «Сделать поездным» вагоны со схемы «пропадали», хотя оставались в составе).</summary>
+    public static void DrawWagonStrip(Graphics g, VirtualTrain t, RectangleF label)
+    {
+        if (t.Consist.Count == 0) return;
+        int n = Math.Min(t.Consist.Count, 12);
+        const float w = 7, gap = 2, h = 5;
+        float total = n * (w + gap) - gap + (t.Consist.Count > n ? 8 : 0);
+        float x = label.X + label.Width / 2 - total / 2, y = label.Bottom + 1;
+        using var fr = new SolidBrush(Color.FromArgb(150, 90, 40));
+        using var ps = new SolidBrush(Color.FromArgb(30, 140, 60));
+        using var pen = new Pen(Color.FromArgb(30, 30, 30), 1f);
+        for (int i = 0; i < n; i++, x += w + gap)
+        {
+            g.FillRectangle(Shunting.IsPassenger(t.Consist[i]) ? ps : fr, x, y, w, h);
+            g.DrawRectangle(pen, x, y, w, h);
+        }
+        if (t.Consist.Count > n)
+            using (var db = new SolidBrush(Color.FromArgb(30, 30, 30))) g.FillRectangle(db, x, y + h - 2, 6, 2);
+    }
+
+    /// <summary>Подсказки справа от ярлыка маневрового: «Прицепиться» (стоит вплотную к вагонам), «Прицепить к поезду»
+    /// (подал вагоны вплотную к поезду), «Отцепиться…» (стоит с вагонами).</summary>
+    public static void DrawHints(Graphics g, VirtualTrain t, RectangleF label, Font font, List<Hint> into)
+    {
+        if (ByDriver) return;   // [ДОБАВЛЕНО 02.12.2026] прицепка / отцепка — у машиниста
+        float x = label.Right + 4;
+        foreach (var kind in new[] { HintKind.Couple, HintKind.ToTrain, HintKind.Uncouple })
+        {
+            if (!(kind switch { HintKind.Couple => Shunting.CanCouple(t), HintKind.ToTrain => Shunting.CanAttach(t), _ => Shunting.CanUncouple(t) })) continue;
+            string text = L.T(kind switch { HintKind.Couple => "Прицепиться", HintKind.ToTrain => "Прицепить к поезду", _ => "Отцепиться…" });
+            var size = g.MeasureString(text, font);
+            var r = new RectangleF(x, label.Y, size.Width + 10, label.Height);
+            using var back = new SolidBrush(kind == HintKind.Uncouple ? Color.FromArgb(255, 165, 70) : Color.FromArgb(255, 215, 0));
+            using var pen = new Pen(Color.FromArgb(60, 40, 0), 1.5f);
+            using var tb = new SolidBrush(Color.FromArgb(30, 20, 0));
+            g.FillRectangle(back, r);
+            g.DrawRectangle(pen, r.X, r.Y, r.Width, r.Height);
+            g.DrawString(text, font, tb, r.X + 5, r.Y + (r.Height - size.Height) / 2);
+            into.Add(new Hint(t, kind, r));
+            x = r.Right + 4;
+        }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Метки слева от ярлыка поезда: «огр.» — ограждён, «ПТО» — осматривают, «осм.» — осмотрен.</summary>
+    public static void DrawMarks(Graphics g, VirtualTrain t, RectangleF label, Font font)
+    {
+        if (t.NoLoco) return;
+        var marks = new List<(string text, Color back)>();
+        if (!t.Shunting && Shunting.IsLoco(t)) marks.Add(("лок.", Color.FromArgb(20, 110, 100)));   // [ДОБАВЛЕНО 30.11.2026] поездной локомотив
+        if (t.Fenced) marks.Add(("огр.", Color.FromArgb(200, 30, 30)));
+        if (t.InspectAsked && !t.Inspected) marks.Add(("ПТО", Color.FromArgb(40, 90, 200)));
+        else if (t.Inspected) marks.Add(("осм.", Color.FromArgb(30, 130, 60)));
+        float x = label.X - 4;
+        using var tb = new SolidBrush(Color.White);
+        foreach (var (text, back) in marks)
+        {
+            string s = L.T(text);
+            var size = g.MeasureString(s, font);
+            var r = new RectangleF(x - size.Width - 8, label.Y, size.Width + 8, label.Height);
+            using var b = new SolidBrush(back);
+            g.FillRectangle(b, r);
+            g.DrawString(s, font, tb, r.X + 4, r.Y + (r.Height - size.Height) / 2);
+            x = r.X - 3;
+        }
+    }
+
+    public static Hint? HintAt(List<Hint> hints, PointF p)
+    {
+        foreach (var h in hints)
+            if (h.Rect.Contains(p) && ModelHost.Model.Trains.Trains.Contains(h.Train)) return h;
+        return null;
+    }
+
+    public static string HintTip(Hint h) => h.Kind switch
+    {
+        HintKind.Couple => $"Прицепить локомотив №{h.Train.Number} к вагонам рядом (локомотив стоит вплотную)",
+        HintKind.ToTrain => $"Прицепить вагоны локомотива №{h.Train.Number} к хвосту поезда №{Shunting.TrainNear(h.Train)?.Number}: локомотив останется на пути поезда",
+        _ => $"Отцепить вагоны от локомотива №{h.Train.Number}: выбрать вагон, с которого отцепить",
+    };
+
+    /// <summary>Клик по подсказке: прицепиться / прицепить к поезду сразу; отцепиться — меню выбора вагона у мыши.</summary>
+    public static void HintClick(Hint h, Control owner, Point at)
+    {
+        if (ByDriver) return;   // [ДОБАВЛЕНО 02.12.2026] подсказка осталась с прошлой перерисовки
+        if (h.Kind == HintKind.Couple) { Couple(h.Train, owner); return; }
+        if (h.Kind == HintKind.ToTrain) { Attach(h.Train, owner); return; }
+        var m = new ContextMenuStrip();
+        FillUncouple(m.Items, h.Train, owner);
+        m.Show(owner, at);
     }
 
     /// <summary>Надпись ПНП у тупика и две лампы: локомотив на ПНП (белая — стоит, синяя — работа), вагоны к уборке (жёлтая).</summary>
@@ -146,14 +448,16 @@ class ShuntForm : Form
             if (!t.NoLoco)
             {
                 Add(bar, "Осмотр", () => { Shunting.Inspect(train); return Ok("Состав предъявлен к осмотру — ждите сообщения осмотрщика (ПТО)"); });
+                if (!ShuntUi.ByDriver)   // [ИЗМЕНЕНО 02.12.2026] в ручном управлении «Расцеп» и «Сцеп» — у машиниста
                 Add(bar, "Расцеп (от выбранного)", () =>
                 {
+                    if (ShuntUi.ByDriver) return ShuntUi.ByDriverWhy;
                     int i = list.SelectedIndices.Count > 0 ? list.SelectedIndices[0] : -1;
                     if (i >= 0 && MessageBox.Show(this, $"Отцепить вагоны с {i + 1}-го по {train.Consist.Count}-й ({train.Consist.Count - i} ваг.)? Они останутся на {train.Cells[^1].Label}.",
                                                   Text, MessageBoxButtons.YesNo) != DialogResult.Yes) return "";
                     return Shunting.Uncouple(train, i);
                 });
-                Add(bar, "Сцеп", () => Shunting.Couple(train));
+                if (!ShuntUi.ByDriver) Add(bar, "Сцеп", () => ShuntUi.ByDriver ? ShuntUi.ByDriverWhy : Shunting.Couple(train));
                 Add(bar, "Формирование…", () =>
                 {
                     using (var f = new TrainInfoForm(train)) if (f.ShowDialog(this) != DialogResult.OK) return "";
@@ -212,7 +516,9 @@ class ShuntForm : Form
         int i = 0;
         foreach (var w in train.Consist)
         {
-            var it = new ListViewItem(new[] { (++i).ToString(), w.Number, Shunting.KindTitle(w.Kind), w.Loaded ? "гружёный" : "порожний", w.State, w.Shoe ? "Б" : "" }) { Tag = w };
+            // [ИЗМЕНЕНО 26.11.2026] у пассажирского вагона графа «Груз» — прочерк
+            var it = new ListViewItem(new[] { (++i).ToString(), w.Number, Shunting.KindTitle(w.Kind),
+                                              Shunting.IsPassenger(w) ? "—" : w.Loaded ? "гружёный" : "порожний", w.State, w.Shoe ? "Б" : "" }) { Tag = w };
             if (w.Shoe) it.ForeColor = Color.DarkRed;
             else if (w.Dest.Length > 0 && !w.Done) it.ForeColor = Color.FromArgb(20, 60, 150);
             else if (w.Done) it.ForeColor = Color.DarkGreen;

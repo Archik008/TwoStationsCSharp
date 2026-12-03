@@ -14,6 +14,14 @@ import (
 //  ХАБ: кто подключён и последнее состояние каждой станции.
 //  Станция присылает своё состояние → хаб запоминает и рассылает всем остальным.
 //  Разовые сообщения (event) хаб передаёт одной станции, не запоминая.
+//
+//  [ДОБАВЛЕНО 26.11.2026, 1.6] КОМНАТЫ — сколько угодно компьютеров с одной и той же станцией.
+//  Комната — одно рабочее место класса: одна станция или пара АКЖТ + Алгабас. Станция называет
+//  свою комнату в hello ("room"). Внутри комнаты всё как раньше: имена станций те же (akzht, algabas),
+//  станции видят только своих соседей по комнате. Две одинаковые станции в разных комнатах друг
+//  другу не мешают. Без room — общая комната "" (так работали все версии до 1.6).
+//  «Наблюдатель» (hello "global":true — преподаватель, ДНЦ) видит станции всех комнат и виден им всем;
+//  в его state и event указано, из какой комнаты станция ("room").
 // =====================================================================
 
 var stationIDRe = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
@@ -21,15 +29,29 @@ var stationIDRe = regexp.MustCompile(`^[a-z0-9_-]{1,32}$`)
 const (
 	maxSignals     = 64           // светофоров в одном снимке
 	maxLines       = 16           // перегонов в одном снимке
-	maxNameLen     = 64           // длина имени светофора / показания / станции
+	maxNameLen     = 64           // длина имени светофора / показания / станции / ПК
 	maxEventBytes  = 4<<20 - 1024 // [1.4] размер data в event: снимки экрана и результаты занятий
 	maxExtraFields = 16           // дополнительных (незнакомых серверу) полей в снимке
 	sendBufferSize = 256          // сообщений в очереди на отправку одной станции
 )
 
+// stationKey — [1.6] станция на сервере: комната + имя. В разных комнатах имена повторяются.
+type stationKey struct{ Room, ID string }
+
+// label — для журнала: «akzht» или «3/akzht».
+func (k stationKey) label() string {
+	if k.Room == "" {
+		return k.ID
+	}
+	return k.Room + "/" + k.ID
+}
+
 // stationState — что известно о станции (живёт и после отключения, чтобы было видно на странице).
 type stationState struct {
 	ID       string
+	Room     string // [1.6] комната ("" — общая)
+	PC       string // [1.6] имя компьютера (для людей)
+	Global   bool   // [1.6] наблюдатель: видит все комнаты и виден всем
 	Name     string
 	Online   bool
 	Addr     string
@@ -42,19 +64,27 @@ type stationState struct {
 	client   *Client
 }
 
+func (s *stationState) key() stationKey { return stationKey{s.Room, s.ID} }
+
+// sees — [1.6] получает ли a состояние b: одна комната или кто-то из них наблюдатель.
+func sees(a, b *stationState) bool { return a.Global || b.Global || a.Room == b.Room }
+
 type Hub struct {
 	mu       sync.Mutex
-	stations map[string]*stationState
+	stations map[stationKey]*stationState
 }
 
 func NewHub() *Hub {
-	return &Hub{stations: map[string]*stationState{}}
+	return &Hub{stations: map[stationKey]*stationState{}}
 }
 
 func (s *stationState) message() StateMessage {
 	m := StateMessage{
 		Type:     TypeState,
 		Station:  s.ID,
+		Room:     s.Room,
+		PC:       s.PC,
+		Global:   s.Global,
 		Name:     s.Name,
 		Online:   s.Online,
 		Signals:  maps.Clone(s.Signals),
@@ -86,37 +116,71 @@ func (s *stationState) clearLocked() {
 	s.Updated = time.Time{}
 }
 
-// Register — станция представилась (hello). Старое подключение той же станции закрывается:
+// sortedKeys — станции по порядку: комната, потом имя.
+func (h *Hub) sortedKeys() []stationKey {
+	return slices.SortedFunc(maps.Keys(h.stations), func(a, b stationKey) int {
+		if a.Room != b.Room {
+			if a.Room < b.Room {
+				return -1
+			}
+			return 1
+		}
+		if a.ID < b.ID {
+			return -1
+		}
+		if a.ID > b.ID {
+			return 1
+		}
+		return 0
+	})
+}
+
+// Register — станция представилась (hello). Старое подключение той же станции (та же комната и имя) закрывается:
 // после обрыва сети программа переподключается раньше, чем сервер заметит, что старое умерло.
 func (h *Hub) Register(c *Client, name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	st := h.stations[c.station]
+	k := c.key()
+	st := h.stations[k]
 	if st == nil {
-		st = &stationState{ID: c.station}
-		h.stations[c.station] = st
+		st = &stationState{ID: c.station, Room: c.room}
+		h.stations[k] = st
 	}
 	if old := st.client; old != nil && old != c {
-		logf("[%s] новое подключение с %s — старое (%s) закрыто", c.station, c.addr, old.addr)
+		logf("[%s] новое подключение с %s — старое (%s) закрыто", k.label(), c.addr, old.addr)
 		old.Kick(Tf("станция подключилась заново с %s", c.addr))
+	}
+	// [1.6] компьютер перешёл в другую комнату — его старая (отключённая) запись там больше не нужна
+	if c.pc != "" {
+		for ok, o := range h.stations {
+			if ok != k && o.client == nil && o.ID == c.station && o.PC == c.pc {
+				delete(h.stations, ok)
+			}
+		}
 	}
 	st.client = c
 	st.Name = name
+	st.PC = c.pc
+	st.Global = c.global
 	st.Online = true
 	st.Addr = c.addr
 	st.Since = time.Now()
 	st.clearLocked() // до первого снимка ничего не знаем
 
-	c.SendJSON(WelcomeMessage{Type: TypeWelcome, Station: c.station, Server: ServerVersion})
-	// новичку — состояние всех остальных станций
-	for _, id := range slices.Sorted(maps.Keys(h.stations)) {
-		if id != c.station {
-			c.SendJSON(h.stations[id].message())
+	c.SendJSON(WelcomeMessage{Type: TypeWelcome, Station: c.station, Room: c.room, Server: ServerVersion})
+	// новичку — состояние остальных станций, которые он видит
+	for _, ok := range h.sortedKeys() {
+		if o := h.stations[ok]; o != st && sees(st, o) {
+			c.SendJSON(o.message())
 		}
 	}
 	h.broadcastLocked(st)
-	logf("[%s] подключена: %q с %s", c.station, name, c.addr)
+	if c.global {
+		logf("[%s] подключён наблюдатель (все комнаты): %q с %s", k.label(), name, c.addr)
+	} else {
+		logf("[%s] подключена: %q с %s", k.label(), name, c.addr)
+	}
 }
 
 // Unregister — подключение закрылось. Если станция уже переподключилась новым соединением — ничего не делаем.
@@ -124,7 +188,7 @@ func (h *Hub) Unregister(c *Client, reason string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	st := h.stations[c.station]
+	st := h.stations[c.key()]
 	if st == nil || st.client != c {
 		return
 	}
@@ -133,7 +197,7 @@ func (h *Hub) Unregister(c *Client, reason string) {
 	st.Since = time.Now()
 	st.clearLocked() // состояние отключившейся станции больше не действительно
 	h.broadcastLocked(st)
-	logf("[%s] отключена (%s)", c.station, reason)
+	logf("[%s] отключена (%s)", c.key().label(), reason)
 }
 
 // UpdateState — новый полный снимок состояния станции (показания и направления перегонов).
@@ -142,7 +206,7 @@ func (h *Hub) UpdateState(c *Client, signals map[string]string, lines map[string
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	st := h.stations[c.station]
+	st := h.stations[c.key()]
 	if st == nil || st.client != c {
 		return
 	}
@@ -151,16 +215,17 @@ func (h *Hub) UpdateState(c *Client, signals map[string]string, lines map[string
 		return // ничего не поменялось — не рассылаем
 	}
 	if *verbose {
+		lbl := c.key().label()
 		for id, l := range lines {
 			if old, ok := st.Lines[id]; !ok || old != l {
-				logf("[%s] перегон %s: направление %s (версия %d)", c.station, id, l.Dir, l.Ver)
+				logf("[%s] перегон %s: направление %s (версия %d)", lbl, id, l.Dir, l.Ver)
 			}
 		}
 		if !maps.Equal(st.Signals, signals) {
-			logf("[%s] показания: %s", c.station, formatSignals(signals))
+			logf("[%s] показания: %s", lbl, formatSignals(signals))
 		}
 		if !maps.Equal(st.Sections, sections) {
-			logf("[%s] занятость: %s", c.station, formatSections(sections))
+			logf("[%s] занятость: %s", lbl, formatSections(sections))
 		}
 	}
 	st.Signals = maps.Clone(signals)
@@ -172,22 +237,36 @@ func (h *Hub) UpdateState(c *Client, signals map[string]string, lines map[string
 }
 
 // Forward — передать разовое сообщение станции to. Ошибка — если её нет на связи.
-func (h *Hub) Forward(c *Client, to string, data json.RawMessage) error {
+// [1.6] Станция пишет соседу по своей комнате; если там такой нет — наблюдателю с этим именем (teacher, dnc).
+// Наблюдатель называет комнату адресата сам (room в event; без room — общая комната).
+func (h *Hub) Forward(c *Client, to, room string, data json.RawMessage) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
-	st := h.stations[to]
+	if !c.global {
+		room = c.room
+	}
+	k := stationKey{room, to}
+	st := h.stations[k]
+	if (st == nil || st.client == nil) && !c.global {
+		if g := h.stations[stationKey{"", to}]; g != nil && g.Global && g.client != nil {
+			st = g
+		}
+	}
 	if st == nil || st.client == nil {
+		if room != "" {
+			return errf("станции %q в комнате %q нет на связи — сообщение не доставлено", to, room)
+		}
 		return errf("станции %q нет на связи — сообщение не доставлено", to)
 	}
-	st.client.SendJSON(EventMessage{Type: TypeEvent, From: c.station, Data: data})
+	st.client.SendJSON(EventMessage{Type: TypeEvent, From: c.station, Room: c.room, Data: data})
 	if *verbose {
-		logf("[%s] → [%s]: %s", c.station, to, data)
+		logf("[%s] → [%s]: %s", c.key().label(), st.key().label(), data)
 	}
 	return nil
 }
 
-// broadcastLocked — разослать состояние станции всем остальным подключённым. Вызывать под h.mu.
+// broadcastLocked — разослать состояние станции всем остальным подключённым, кто её видит. Вызывать под h.mu.
 func (h *Hub) broadcastLocked(st *stationState) {
 	msg := st.message()
 	data, err := json.Marshal(msg)
@@ -195,8 +274,8 @@ func (h *Hub) broadcastLocked(st *stationState) {
 		logf("ошибка JSON: %v", err)
 		return
 	}
-	for id, other := range h.stations {
-		if id != st.ID && other.client != nil {
+	for _, other := range h.stations {
+		if other != st && other.client != nil && sees(other, st) {
 			other.client.Send(data)
 		}
 	}
@@ -208,10 +287,13 @@ func (h *Hub) Snapshot() []StationStatus {
 	defer h.mu.Unlock()
 
 	out := make([]StationStatus, 0, len(h.stations))
-	for _, id := range slices.Sorted(maps.Keys(h.stations)) {
-		st := h.stations[id]
+	for _, k := range h.sortedKeys() {
+		st := h.stations[k]
 		s := StationStatus{
 			Station:  st.ID,
+			Room:     st.Room,
+			PC:       st.PC,
+			Global:   st.Global,
 			Name:     st.Name,
 			Online:   st.Online,
 			Addr:     st.Addr,
@@ -231,6 +313,9 @@ func (h *Hub) Snapshot() []StationStatus {
 // StationStatus — строка таблицы на странице статуса (и в /status).
 type StationStatus struct {
 	Station  string               `json:"station"`
+	Room     string               `json:"room,omitempty"`   // [1.6]
+	PC       string               `json:"pc,omitempty"`     // [1.6]
+	Global   bool                 `json:"global,omitempty"` // [1.6]
 	Name     string               `json:"name"`
 	Online   bool                 `json:"online"`
 	Addr     string               `json:"addr"`

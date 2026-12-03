@@ -55,6 +55,13 @@ public static class SchedTime
     {
         s = (s ?? "").Trim();
         if (s.Length == 0) return null;
+        // [ИЗМЕНЕНО 30.11.2026] «24:00»–«47:59» — следующие сутки: TimeSpan.TryParse часы от 24 не понимает
+        var m = System.Text.RegularExpressions.Regex.Match(s, @"^(\d{1,2}):(\d{2})(?::(\d{2}))?$");
+        if (m.Success)
+        {
+            int h = int.Parse(m.Groups[1].Value), mi = int.Parse(m.Groups[2].Value), se = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0;
+            return h < 48 && mi < 60 && se < 60 ? h * 3600 + mi * 60 + se : null;
+        }
         return TimeSpan.TryParse(s, out var t) && t.TotalHours < 48 ? t.TotalSeconds : null;
     }
 
@@ -105,6 +112,8 @@ public class SchedTrain
     public int TurnFrom { get; set; }
     public string Note { get; set; } = "";
     public List<SchedStop> Stops { get; set; } = new();
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Вагонов в составе (натурный лист); 0 — как раньше, у грузового случайно 20–40.</summary>
+    public int Wagons { get; set; }
 
     /// <summary>Чётные номера — чётное направление (→), нечётные — нечётное (←), как у виртуальных поездов.</summary>
     [JsonIgnore] public Dir Dir => Number % 2 == 0 ? Dir.Right : Dir.Left;
@@ -146,12 +155,27 @@ public class SchedTrain
     public override string ToString() => $"№{Number} ({Category})";
 }
 
+/// <summary>[ДОБАВЛЕНО 27.11.2026] Вагоны на пути с начала занятия: пункт, путь (как в расписании: «4», «7», «Тупик 6»,
+/// или подпись участка на схеме), сколько грузовых и пассажирских.</summary>
+public class SchedWagons
+{
+    public string Station { get; set; } = SchedPoints.Akzht;
+    public string Track { get; set; } = "";
+    public int Freight { get; set; }
+    public int Passenger { get; set; }
+    public string Note { get; set; } = "";
+}
+
 public class ScheduleData
 {
     public string Id { get; set; } = Guid.NewGuid().ToString("N")[..8];
     public string Name { get; set; } = "Новое расписание";
     public string Description { get; set; } = "";
     public List<SchedTrain> Trains { get; set; } = new();
+    /// <summary>[ДОБАВЛЕНО 30.11.2026] Расписание повторяется каждые сутки: после 24:00 поезда идут заново, пока идёт занятие.</summary>
+    public bool Cyclic { get; set; }
+    /// <summary>[ДОБАВЛЕНО 27.11.2026] Вагоны, стоящие на путях с начала занятия (без локомотива).</summary>
+    public List<SchedWagons> StandingWagons { get; set; } = new();
 
     public SchedTrain Find(int number) => Trains.FirstOrDefault(t => t.Number == number);
 
@@ -217,8 +241,17 @@ public class ScheduleData
                 err.Add(n + "после поста нечётный поезд идёт на АКЖТ — укажите время на АКЖТ");
             if (t.Dir == Dir.Right && last.Station == SchedPoints.Algabas && last.DepSec != null)
                 err.Add(n + "Алгабас — тупиковая станция: чётный поезд на ней заканчивается (обратно — оборотом)");
-            foreach (var s in st.Where(s => s.Station != SchedPoints.Post && s.ArrSec != null && s.Track.Trim().Length == 0))
-                err.Add(n + $"{SchedPoints.Name(s.Station)}: не указан путь приёма");
+            // [ИЗМЕНЕНО 30.11.2026] путь приёма можно не указывать — тогда любой свободный путь (выбирает ДСП);
+            // было: ошибка «не указан путь приёма»
+            if (t.Wagons < 0 || t.Wagons > 120) err.Add(n + "вагонов — от 0 до 120 (0 — как получится)");   // [ДОБАВЛЕНО 27.11.2026]
+        }
+        // [ДОБАВЛЕНО 27.11.2026] вагоны на путях с начала занятия
+        foreach (var w in StandingWagons ?? new())
+        {
+            string n = $"Вагоны на пути «{w.Track}» ({SchedPoints.Name(w.Station)}): ";
+            if (w.Station == SchedPoints.Post) err.Add(n + "на посту путей нет");
+            if (w.Track.Trim().Length == 0) err.Add(n + "не указан путь");
+            if (w.Freight < 0 || w.Passenger < 0 || w.Freight + w.Passenger == 0) err.Add(n + "нужно хотя бы 1 вагон");
         }
         return err;
     }

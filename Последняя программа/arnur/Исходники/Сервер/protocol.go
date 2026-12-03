@@ -34,6 +34,14 @@ import "encoding/json"
 //    {"type":"event","from":"akzht","data":{...}}
 //    {"type":"error","message":"..."}
 //
+//  [1.6] Комнаты (сколько угодно компьютеров с одной и той же станцией):
+//    {"type":"hello","station":"algabas","name":"...","room":"3","pc":"КАБИНЕТ-07"}
+//        room — рабочее место (латиница a-z, цифры, - и _; без room — общая комната, как до 1.6);
+//        pc — имя компьютера для людей (необязательно). Станция видит только свою комнату.
+//    {"type":"hello","station":"teacher","name":"Преподаватель","global":true}
+//        наблюдатель: видит станции всех комнат, виден им всем. В его state и event есть "room" —
+//        из какой комнаты станция; event наблюдателя станции: {"type":"event","to":"algabas","room":"3","data":{...}}
+//
 //  Сервер ничего не знает о конкретных светофорах и перегонах: какие чьи и как
 //  их показывать — решают программы станций. Значения показаний — имена
 //  перечисления Aspect из C#-ядра (Red, Yellow, Green, Dark, ...), направления — Dir (Right, Left).
@@ -61,6 +69,9 @@ type InMessage struct {
 	Type    string               `json:"type"`
 	Station string               `json:"station,omitempty"`
 	Name    string               `json:"name,omitempty"`
+	Room    string               `json:"room,omitempty"`   // [1.6] комната станции; в event наблюдателя — комната адресата
+	PC      string               `json:"pc,omitempty"`     // [1.6] имя компьютера
+	Global  bool                 `json:"global,omitempty"` // [1.6] наблюдатель всех комнат
 	Signals map[string]string    `json:"signals,omitempty"`
 	Lines   map[string]LineState `json:"lines,omitempty"`
 	// занятость общих с соседом участков, как её видит сама станция (поезда, датчики, вручную)
@@ -73,6 +84,7 @@ type InMessage struct {
 type WelcomeMessage struct {
 	Type    string `json:"type"`
 	Station string `json:"station"`
+	Room    string `json:"room,omitempty"` // [1.6]
 	Server  string `json:"server"`
 }
 
@@ -80,6 +92,9 @@ type WelcomeMessage struct {
 type StateMessage struct {
 	Type     string               `json:"type"`
 	Station  string               `json:"station"`
+	Room     string               `json:"room,omitempty"`   // [1.6] комната станции
+	PC       string               `json:"pc,omitempty"`     // [1.6] имя компьютера
+	Global   bool                 `json:"global,omitempty"` // [1.6] это наблюдатель (преподаватель, ДНЦ)
 	Name     string               `json:"name,omitempty"`
 	Online   bool                 `json:"online"`
 	Signals  map[string]string    `json:"signals"`
@@ -113,6 +128,7 @@ func (m StateMessage) MarshalJSON() ([]byte, error) {
 type EventMessage struct {
 	Type string          `json:"type"`
 	From string          `json:"from"`
+	Room string          `json:"room,omitempty"` // [1.6] комната отправителя
 	Data json.RawMessage `json:"data"`
 }
 

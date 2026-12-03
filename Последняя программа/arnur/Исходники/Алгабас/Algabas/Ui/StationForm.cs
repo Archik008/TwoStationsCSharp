@@ -50,7 +50,7 @@ class StationForm : Form
     public StationForm(StationView view)
     {
         View = view;
-        Text = view.Title;
+        Text = view.Title + DispatchLink.RoomTitle;    // [26.11.2026] « · комната 3», если программу запустил пускатель
         BackColor = Bg;
         Font = new Font("Bahnschrift", 10f);
         // [ИЗМЕНЕНО 17.11.2026] размеры — по экрану: на маленьком мониторе (1366×768, 1280×720…) окно было

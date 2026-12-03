@@ -459,6 +459,8 @@ public static class Radio
         index = t.Index, category = t.Category, lng = t.Long, heavy = t.Heavy, oversize = t.Oversize, wagons = t.Wagons,
         speed = t.SpeedLimit, warned = t.Warned,
         consist = Shunting.ConsistWire(t),   // [ДОБАВЛЕНО 23.10.2026, этап 7] натурный лист
+        driver = t.Driver, drive = t.Drive, cab = t.Cab.ToString(), placed = t.Placed,   // [ДОБАВЛЕНО 01.12.2026] машинист ведёт дальше у соседа
+        kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка машиниста
     };
 
     public static void ApplyPassport(VirtualTrain t, JsonElement d)
@@ -471,6 +473,12 @@ public static class Radio
         if (S("category").Length > 0) t.Category = S("category");
         (t.Long, t.Heavy, t.Oversize, t.Wagons, t.SpeedLimit, t.Warned) = (B("lng"), B("heavy"), B("oversize"), I("wagons"), I("speed"), B("warned"));
         if (d.TryGetProperty("consist", out var c)) Shunting.ApplyConsist(t, c);   // [ДОБАВЛЕНО 23.10.2026, этап 7]
+        // [ДОБАВЛЕНО 01.12.2026] машинист, ход, кабина (Core/Driver.cs)
+        t.Driver = S("driver");
+        t.Drive = B("drive");
+        t.Placed = B("placed");
+        t.DriveKmh = I("kmh");   // [ДОБАВЛЕНО 03.12.2026]
+        if (Enum.TryParse<Dir>(S("cab"), out var cab)) t.Cab = cab;
     }
 
     // =================================================================
@@ -522,6 +530,7 @@ public static class Radio
 
     public static void ResetLesson()
     {
+        PaLog.Clear();   // [ДОБАВЛЕНО 27.11.2026] ГГС
         Restrictions.Clear();
         Talks.Clear();
         repairs.Clear();
@@ -531,6 +540,44 @@ public static class Radio
         orderNo = 100 + rnd.Next(0, 50) * 10;
         Apply();
         Changed?.Invoke();
+    }
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 27.11.2026] ГГС — ГРОМКОГОВОРЯЩАЯ СВЯЗЬ: оповещение пассажиров и работников станции
+    //  Окно — Ui/RadioUi.cs (PaForm). Каждое оповещение — в журнал урока и в отчёт («Оповещения по ГГС»).
+    // =================================================================
+
+    /// <summary>Шаблоны: название, кому, текст ({0} — номер поезда, {1} — путь).</summary>
+    public static readonly (string title, string who, string text)[] PaTemplates =
+    {
+        ("Прибытие поезда", "пассажирам", "Внимание! На {1} путь прибывает поезд №{0}. Будьте осторожны!"),
+        ("Проследование без остановки", "пассажирам", "Внимание! По {1} пути проследует поезд №{0} без остановки. Отойдите от края платформы!"),
+        ("Отправление поезда", "пассажирам", "Внимание! С {1} пути отправляется поезд №{0}. Будьте осторожны!"),
+        ("Работникам: приём поезда", "работникам станции", "Внимание работникам станции! На {1} путь принимается поезд №{0}."),
+        ("Работникам: пропуск поезда", "работникам станции", "Внимание работникам станции! По {1} пути пропускается поезд №{0}."),
+        ("Работникам: отправление поезда", "работникам станции", "Внимание работникам станции! С {1} пути отправляется поезд №{0}."),
+        ("Работникам: осмотр состава", "работникам станции", "Внимание работникам станции! Поезд №{0} на {1} пути предъявлен к осмотру, состав ограждён."),
+        ("Свой текст", "всем", ""),
+    };
+
+    /// <summary>Оповещения за урок: время, кому, текст.</summary>
+    public static readonly List<string[]> PaLog = new();
+    public static event Action PaChanged;
+
+    public static void Announce(string who, string text)
+    {
+        text = text.Trim();
+        if (text.Length == 0) return;
+        PaLog.Add(new[] { Training.Fmt(Du46.Now)[..5], who, text });
+        il.Say($"ГГС ({who}): {text}");
+        Training.Note($"Оповещение по ГГС ({who}): {text}");
+        PaChanged?.Invoke();
+    }
+
+    public static IEnumerable<object> PaDocs()
+    {
+        if (PaLog.Count == 0) yield break;
+        yield return new { title = "Оповещения по громкоговорящей связи (ГГС)", columns = new[] { "Время", "Кому", "Текст" }, rows = PaLog.ToList() };
     }
 
     /// <summary>Для отчёта: предупреждения и «окна» за урок.</summary>

@@ -30,6 +30,8 @@ public static class ModelHost
     public static void Start(bool depot)
     {
         Model = new RailModel(depot);
+        // [ДОБАВЛЕНО 26.11.2026, третья правка] подсекции: сколько локомотивов и вагонов вмещает участок — по его длине на схеме
+        Model.Trains.SectionSlots = Ui.ShuntUi.SlotsBy(() => Model.Akzht.View.Geo, () => Model.Post.View.Geo);
         var il = Model.IL;
         il.Log += (m, k) => Log?.Invoke(m, k);
         il.Changed += () => dirty = true;
@@ -49,6 +51,7 @@ public static class ModelHost
         DispatchLink.SettingsFile = Path.Combine(
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StationAKZHT", "server.txt");
         Ui.UiSettings.Load();   // [ДОБАВЛЕНО 28.10.2026] режим интерфейса и панели (интерфейс.txt рядом с server.txt)
+        Model.Trains.LocoSlots = Ui.UiSettings.LocoSlots;   // [ДОБАВЛЕНО 27.11.2026] подсекций на локомотив («Параметры»)
         Dispatch = new DispatchMirror(il, Model.Trains, "algabas", "Алгабас",
             own: new[] { ("НА", "НА"), ("1-ОП", "1-ОП") },
             mirror: new[] { ("Ч", "Ч-АЛГ"), ("2-ОП", "2-ОП") },

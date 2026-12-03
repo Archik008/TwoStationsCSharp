@@ -58,6 +58,15 @@ public sealed class SigGeom
     public float IndX = float.NaN, StripX0 = float.NaN, StripX1 = float.NaN, Half;
     /// <summary>Высота (Y) центра указателя и полосы: у мачтового — ряд огней, у карликового блока ГОСТ — свой ряд сбоку.</summary>
     public float IndY = float.NaN, StripY = float.NaN;
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Зелёные полосы: сколько, ширина одной и промежуток (от StripX0 в сторону Fwd).</summary>
+    public int Strips;
+    public float StripW, StripGap;
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Центр (X) светового указателя «Н» горочного / ПГ — у мачты, под огнями
+    /// (РУ-30-80 листы 45–46: «Г ⊢□◎○●⊘», «П1Г1 ⊢□◎○●⊘»); NaN — нет.</summary>
+    public float HumpX = float.NaN;
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Тело светофора (огни, корпуса, указатели — без ножки у пути) и прямоугольник подписи
+    /// — до поворота; по ним раскладка (LayoutScheme) ищет место, где светофор не лежит на путях и не закрывает надписи.</summary>
+    public RectangleF Body, LabelRect;
     /// <summary>[ДОБАВЛЕНО 09.11.2026] Поворот светофора вокруг точки (Ax, Ay), градусы: светофор лежит параллельно пути
     /// у края клетки (на наклонном пути и на изгибе — тоже, как Ч22 на стр. 89 РУ-30-80). Box и всё остальное — до поворота.</summary>
     public float Angle;
@@ -297,7 +306,9 @@ public static class Renderer
             else
             {
                 Poly(g, pen, tr, c, on);
-                Poly(g, pen, Gap(off), off);
+                // [ИЗМЕНЕНО 23.11.2026] у перекрёстного съезда в плюсе обрубок диагонали не рисуем: видно либо два параллельных
+                // пути, либо одну диагональ (ту пару, что в минусе) — а не крест «X» из четырёх обрубков
+                if (!(plusOn && scissorsTiles.Contains(t))) Poly(g, pen, Gap(off), off);
             }
         }
         else if (t.T == "buffer")
@@ -397,39 +408,55 @@ public static class Renderer
     public static readonly HashSet<Signal> LampTestSigs = new();
     public static bool IsLampTest(Signal s) => LampTestAll || LampTestSigs.Contains(s);
 
-    public static SigGeom GetSigGeom(Tile t, Signal sig, float x, float y, float cs, bool diamond = false)
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Маневровый и в цветном виде рисуется обоими огнями в своей головке (горит один):
+    /// иначе одна лампа — и не видно, как огни сгруппированы.</summary>
+    public static bool FullInColor(Signal s) => s.Kind == "shunt";
+
+    public static SigGeom GetSigGeom(Tile t, Signal sig, float x, float y, float cs, bool diamond = false) =>
+        GetSigGeom(t, sig, x, y, cs, diamond, sigPlaces.TryGetValue(sig, out var pl) ? pl : null);
+
+    static SigGeom GetSigGeom(Tile t, Signal sig, float x, float y, float cs, bool diamond, SigPlace pl)
     {
-        var gm = GetSigGeomFlat(t, sig, x, y, cs, diamond);
+        var gm = GetSigGeomFlat(t, sig, x, y, cs, diamond, pl ?? SigPlace.Default);
         gm.Angle = SigAngle(t, sig.Dir);
         return gm;
     }
 
-    static SigGeom GetSigGeomFlat(Tile t, Signal sig, float x, float y, float cs, bool diamond)
+    static SigGeom GetSigGeomFlat(Tile t, Signal sig, float x, float y, float cs, bool diamond, SigPlace pl)
     {
         var a = SigAnchor(t, x, y, cs, sig.Dir);
+        // [ИЗМЕНЕНО 23.11.2026] ряд огней — на одном уровне у всех светофоров (RowD); раскладка может только отодвинуть светофор
+        // от пути (Out). Сторона пути и направление огней не меняются никогда — светофор сам не «разворачивается»
         float side = sig.Dir == "R" ? 1 : -1, fwd = side;
+        float level = cs * (RowD + pl.Out);
         float r = cs * 0.12f, leg = cs * 0.12f;
         bool dwarf = Aspects.IsDwarf(sig, t);
         // [ИЗМЕНЕНО 09.11.2026] в виде «Огни по ГОСТ» — все лампы головки вплотную, как цельные светофоры в РУ-30-80:
         // мачтовый — «⊢» и ножка, огни в ряд вдоль пути («1 ⊢●○⊘», «Н1 ⊢◎⊘●○⊘», «◆—⊣З», стр. 9, 49);
         // у входного пригласительный отделён чёрточкой («Н ⊢◎-⊘●○⊘», стр. 9, 49); карликовый — см. ниже
         // [ИЗМЕНЕНО 17.11.2026] при проверке огней — все лампы полной головки и в цветном виде
-        int n = GostLamps || IsLampTest(sig) ? Aspects.FullHead(sig, t, diamond).Length : Aspects.LampCount(sig, t);
+        // [20.11.2026] и маневровый в цветном виде — оба огня (FullInColor)
+        int n = GostLamps || IsLampTest(sig) || FullInColor(sig) ? Aspects.FullHead(sig, t, diamond).Length : Aspects.LampCount(sig, t);
         float gap = GostLamps && Aspects.InvitationApart(sig) && n > 1 ? r * 0.8f : 0;
         // [ДОБАВЛЕНО 17.11.2026] головки (группы огней, свойство «Головки») и «окно» на мачте: маршрутный указатель и зелёная
         // полоса — между пригласительным и основными огнями, а если пригласительного нет — у мачты (не над светофором)
-        var groups = sig.HeadGroups(n);
+        var groups = sig.HeadGroups(n);    // [20.11.2026] «в ряд» — без корпуса, и у маневрового
         float grpGap = groups != null ? r * 0.7f : 0;
+        // [20.11.2026] маневровый «в ряд» (без головок) в цветном виде — огни отдельно на мачте, с промежутком:
+        // иначе две лампы впритык не отличить от одной головки «2»
+        float rowGap = !GostLamps && FullInColor(sig) && groups == null && n > 1 ? r * 0.6f : 0;
         float half = r * 0.95f, g0 = r * 0.35f, stripW = r * 0.7f;
-        bool slotInd = sig.RouteIndOnMast, slotStrip = sig.HasStrip;
-        float slotContent = (slotInd ? g0 + 2 * half : 0) + (slotStrip ? g0 + stripW : 0);
+        // [20.11.2026] «Н» горочного и ПГ — тоже в окне у мачты, первым (под огнями); полос может быть две
+        bool slotHump = Aspects.HasIndicator(sig), slotInd = sig.RouteIndOnMast;
+        int nStrips = sig.StripCount;
+        float slotContent = (slotHump ? g0 + 2 * half : 0) + (slotInd ? g0 + 2 * half : 0) + nStrips * (g0 + stripW);
         float slotW = slotContent > 0 ? slotContent + g0 : 0;
         int slotAt = -1;
         if (slotW > 0)
         {
             var headArr = GostLamps ? Aspects.FullHead(sig, t, diamond) : Aspects.Head(sig, t);
             bool inv = sig.Kind is "entry" or "exit" or "route" && headArr != null && headArr.Length > 1 && headArr[0] == Lamp.White;
-            slotAt = inv ? 1 : 0;
+            slotAt = inv && !slotHump ? 1 : 0;
             if (groups != null && slotAt > 0)
             {
                 // на границе головок: первая граница не ближе к мачте, чем нужно (но не над последней лампой)
@@ -446,7 +473,7 @@ public static class Renderer
         }
         float Off(int i)    // от конца ножки до центра i-й лампы
         {
-            float o = (diamond ? r * 1.3f : r) + i * 2 * r + (i >= 1 ? gap : 0);
+            float o = (diamond ? r * 1.3f : r) + i * (2 * r + rowGap) + (i >= 1 ? gap : 0);
             for (int j = 1; j <= i; j++) if (Boundary(j)) o += grpGap;
             if (slotAt >= 0 && i >= slotAt) o += slotW;
             return o;
@@ -467,7 +494,7 @@ public static class Renderer
                 5 => new[] { (0, 0), (0, 1), (0, 2), (1, 0), (1, 1) },
                 _ => Enumerable.Range(0, n).Select(i => (i, 0)).ToArray(),
             };
-            float start = a.Y + side * cs * 0.15f;    // край огней, ближний к пути
+            float start = a.Y + side * (level - r);    // край огней, ближний к пути: первый ряд — на общем уровне
             int cols = cells.Max(c => c.C) + 1, rows = cells.Max(c => c.Rw) + 1;
             for (int i = 0; i < n; i++)
                 lamps[i] = new PointF(a.X + fwd * (r + cells[i].C * 2 * r), start + side * (r + cells[i].Rw * 2 * r));
@@ -475,26 +502,28 @@ public static class Renderer
             // [ДОБАВЛЕНО 17.11.2026] указатель и полоса у карликового — отдельным рядом у основания, за огнями (дальше от пути)
             float dIndX = float.NaN, dStripX0 = float.NaN, dStripX1 = float.NaN, rowY = float.NaN;
             float dh = r * 0.95f, dg = r * 0.35f;
-            if (sig.RouteIndOnMast || sig.HasStrip)
+            if (sig.RouteIndOnMast || nStrips > 0)
             {
                 rowY = end + side * (dg + dh);
                 float cur = 0;
                 if (sig.RouteIndOnMast) { cur += dg; dIndX = a.X + fwd * (cur + dh); cur += 2 * dh; }
-                if (sig.HasStrip) { cur += dg; dStripX0 = a.X + fwd * cur; dStripX1 = a.X + fwd * (cur + r * 0.7f); }
+                if (nStrips > 0) { cur += dg; dStripX0 = a.X + fwd * cur; cur += nStrips * stripW + (nStrips - 1) * dg; dStripX1 = a.X + fwd * cur; }
                 end = rowY + side * dh;
             }
-            var lab = new PointF(a.X + fwd * cols * r, end + side * cs * 0.2f);
             float bx0 = Math.Min(a.X, a.X + fwd * cols * 2 * r), bx1 = Math.Max(a.X, a.X + fwd * cols * 2 * r);
-            return new SigGeom
+            var dgm = new SigGeom
             {
-                Ax = a.X, Ay = a.Y, Sy = start, Side = side, Fwd = fwd, R = r, Lamps = lamps, Label = lab,
+                Ax = a.X, Ay = a.Y, Sy = start, Side = side, Fwd = fwd, R = r, Lamps = lamps,
                 DwarfBlock = true, Bar0 = start, Bar1 = end,
                 IndX = dIndX, IndY = rowY, StripX0 = dStripX0, StripX1 = dStripX1, StripY = rowY, Half = dh,
-                Box = RectangleF.FromLTRB(bx0 - 3, Math.Min(a.Y, lab.Y) - cs * 0.15f, bx1 + 3, Math.Max(a.Y, lab.Y) + cs * 0.15f),
+                Strips = nStrips, StripW = stripW, StripGap = dg,
+                Body = RectangleF.FromLTRB(bx0 - r * 0.2f, Math.Min(start, end), bx1 + r * 0.2f, Math.Max(start, end)),
             };
+            return WithLabel(dgm, sig, cs, pl.Slot);
         }
-        // карликовый — ниже, у самого пути; мачтовый в виде ГОСТ — ряд огней на уровне знака мачты «⊢»
-        float sy = a.Y + side * cs * (dwarf ? 0.27f : GostLamps ? 0.34f : 0.4f);
+        // [ИЗМЕНЕНО 23.11.2026] ряд огней на одном уровне у всех: мачтовых, карликовых, в цвете и в виде ГОСТ
+        // (было 0,4 / 0,34 / 0,27 клетки — светофоры стояли «ступеньками»)
+        float sy = a.Y + side * level;
         for (int i = 0; i < n; i++) lamps[i] = new PointF(a.X + fwd * (leg + Off(i)), sy);
         float minX = a.X, maxX = a.X;
         foreach (var l in lamps)
@@ -502,21 +531,437 @@ public static class Renderer
             float lx = l.X + fwd * r;
             minX = Math.Min(minX, lx); maxX = Math.Max(maxX, lx);
         }
-        var label = new PointF(a.X + fwd * (leg + (Off(0) + Off(n - 1)) / 2), sy + side * (r + cs * 0.22f));
-        float indX = float.NaN, stripX0 = float.NaN, stripX1 = float.NaN;
+        float indX = float.NaN, stripX0 = float.NaN, stripX1 = float.NaN, humpX = float.NaN;
         if (slotAt >= 0)
         {
             float cur = slotAt == 0 ? leg : leg + Off(slotAt - 1) + r;    // вдоль ряда от точки привязки
+            if (slotHump) { cur += g0; humpX = a.X + fwd * (cur + half); cur += 2 * half; }
             if (slotInd) { cur += g0; indX = a.X + fwd * (cur + half); cur += 2 * half; }
-            if (slotStrip) { cur += g0; stripX0 = a.X + fwd * cur; stripX1 = a.X + fwd * (cur + stripW); }
+            if (nStrips > 0) { cur += g0; stripX0 = a.X + fwd * cur; cur += nStrips * stripW + (nStrips - 1) * g0; stripX1 = a.X + fwd * cur; }
         }
-        return new SigGeom
+        float rh = r * 1.35f;    // половина высоты тела: корпус головки, ромб, полоса
+        var body = RectangleF.FromLTRB(minX - r * 0.2f, sy - rh, maxX + r * 0.2f, sy + rh);
+        if (sig.HasRouteInd && sig.RouteIndOwnMast == true)
         {
-            Ax = a.X, Ay = a.Y, Sy = sy, Side = side, Fwd = fwd, R = r, Lamps = lamps, Label = label,
+            // указатель на своей мачте позади светофора — тоже часть тела
+            float mx = a.X - fwd * cs * 0.45f, mx2 = mx + fwd * (cs * 0.08f + 2 * half);
+            body = RectangleF.Union(body, RectangleF.FromLTRB(Math.Min(mx, mx2) - 1, sy - half, Math.Max(mx, mx2) + 1, sy + half));
+        }
+        var gm = new SigGeom
+        {
+            Ax = a.X, Ay = a.Y, Sy = sy, Side = side, Fwd = fwd, R = r, Lamps = lamps,
             MastRow = GostLamps && !dwarf, Gap = gap,
             Groups = groups, IndX = indX, StripX0 = stripX0, StripX1 = stripX1, Half = half, IndY = sy, StripY = sy,
-            Box = RectangleF.FromLTRB(minX - 3, Math.Min(a.Y, label.Y) - cs * 0.15f, maxX + 3, Math.Max(a.Y, label.Y) + cs * 0.15f),
+            Strips = nStrips, StripW = stripW, StripGap = g0, HumpX = humpX, Body = body,
         };
+        return WithLabel(gm, sig, cs, pl.Slot);
+    }
+
+    // ---------------------------------------------------------------------
+    //  [ДОБАВЛЕНО 23.11.2026] РАСКЛАДКА: светофоры не лежат на путях, подписи не налезают друг на друга
+    // ---------------------------------------------------------------------
+    /// <summary>Уровень ряда огней от оси пути (доля клетки) — один у всех светофоров.</summary>
+    public const float RowD = 0.3f;
+
+    /// <summary>Где стоит светофор: Out — отодвинут от пути (доля клетки),
+    /// Slot — место подписи: 0 — снаружи под огнями, 1 — в ряд за огнями, 2 — в ряд позади мачты.</summary>
+    public sealed class SigPlace
+    {
+        public float Out; public int Slot;
+        public static readonly SigPlace Default = new();
+    }
+
+    static readonly Dictionary<Signal, SigPlace> sigPlaces = new();
+    static readonly Dictionary<Tile, (float X, float Y)> swLabelAt = new();
+    static readonly HashSet<Tile> scissorsTiles = new();
+    // участок → центр подписи (в клетках) и размер шрифта (доля от обычного; длинное имя, которому негде встать, — мельче)
+    static readonly Dictionary<string, (PointF At, float Scale)> secLabelAt = new();
+    // [23.11.2026] светофор, которому не нашлось места, → что он закрывает (по-русски, части переводятся при показе)
+    static readonly Dictionary<Signal, List<string>> sigCovers = new();
+    static readonly Dictionary<string, PointF> brkLabelAt = new();    // [23.11.2026, слияние] клетка ТП → центр подписи (в клетках)
+
+    /// <summary>Что закрыто — на языке интерфейса: каждая часть («стрелку 4», «линию пути 1П»…) переводится словарём (L.T).</summary>
+    static string WhatText(List<string> parts) => string.Join(", ", parts.Select(StationApp.Core.L.T));
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Что закрывает светофор (стрелку 12, изгиб пути…), если рядом не нашлось свободного места;
+    /// null — светофор ничего не закрывает. Раскладка считается заново.</summary>
+    public static string CoverText(Station st, Signal s)
+    {
+        LayoutScheme(st);
+        return sigCovers.TryGetValue(s, out var w) ? WhatText(w) : null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Предупреждения для вкладки «Проверка»: светофоры, которые закрывают путь, стрелку, изгиб.</summary>
+    public static List<Problem> CoverProblems(Station st)
+    {
+        LayoutScheme(st);
+        var res = new List<Problem>();
+        foreach (var e in Core.AllSignals(st))
+            if (CoverMessage(e.Sig) is string text)
+                res.Add(new Problem { Level = "warn", Key = e.Key, Text = text });
+        return res;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Текст предупреждения о светофоре, который закрывает путь (по последнему рисунку) — один и тот же
+    /// во вкладке «Проверка» и во всплывающей подсказке над «!»; null — светофор ничего не закрывает.</summary>
+    /// [ИЗМЕНЕНО 23.11.2026] на языке интерфейса (ru / kk / en — Инструменты/i18n/strings.tsv)
+    public static string CoverMessage(Signal s) =>
+        sigCovers.TryGetValue(s, out var w)
+            ? StationApp.Core.L.F("Светофор {0} закрывает {1}: рядом нет свободного места. " +
+                                  "Переставьте его на клетку дальше от стрелки или изгиба, или раздвиньте пути на клетку.",
+                                  string.IsNullOrEmpty(s.Name) ? "?" : s.Name, WhatText(w))
+            : null;
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Мышь над кружком «!» или над самим светофором, который закрывает путь.</summary>
+    public static bool CoverHit(Tile t, Signal s, float x, float y, float cs, float mx, float my)
+    {
+        if (!sigCovers.ContainsKey(s)) return false;
+        var gm = GetSigGeom(t, s, x, y, cs);
+        if (gm.Hit(mx, my)) return true;
+        var (at, rr) = CoverBadge(gm, cs);
+        float dx = mx - at.X, dy = my - at.Y;
+        return dx * dx + dy * dy <= (rr + 2) * (rr + 2);
+    }
+
+    /// <summary>Где кружок «!»: верхний правый угол рамки вокруг огней, радиус.</summary>
+    static (PointF At, float R) CoverBadge(SigGeom gm, float cs)
+    {
+        var body = gm.Body;
+        body.Inflate(cs * 0.04f, cs * 0.04f);
+        var q = Quad(gm, body);
+        return (q.OrderBy(v => v.Y).ThenByDescending(v => v.X).First(), Math.Max(5f, cs * 0.13f));
+    }
+
+    static string TrackWhat(Tile t) => t.T switch
+    {
+        "switch" => "стрелку " + (string.IsNullOrEmpty(t.Name) ? "?" : t.Name),
+        "curve" => "изгиб пути",
+        "cross" => "пересечение путей",
+        "crossing" => "путь на переезде",
+        "buffer" => "тупиковый упор",
+        _ => string.IsNullOrEmpty(t.Sec) ? "линию пути" : "линию пути " + t.Sec,
+    };
+
+    static string SigText(Signal sig) => (string.IsNullOrEmpty(sig.Name) ? "?" : sig.Name) + (sig.IsReadOnly ? " ↔" : "");
+
+    /// <summary>Подпись светофора в месте slot (до поворота) и рамка выделения / попадания мышью.</summary>
+    static SigGeom WithLabel(SigGeom gm, Signal sig, float cs, int slot)
+    {
+        var sz = measure.MeasureString(SigText(sig), GetFont(cs * 0.27f, true), PointF.Empty, StringFormat.GenericTypographic);
+        float tw = sz.Width + 2, th = sz.Height;
+        var b = gm.Body;
+        float rowY = gm.DwarfBlock ? gm.Bar0 + gm.Side * gm.R : gm.Sy;
+        float far = gm.Fwd > 0 ? b.Right : b.Left;
+        PointF c = slot switch
+        {
+            1 => new PointF(far + gm.Fwd * (cs * 0.05f + tw / 2), rowY),
+            2 => new PointF(gm.Ax - gm.Fwd * (cs * 0.07f + tw / 2), rowY),
+            _ => new PointF((b.Left + b.Right) / 2, (gm.Side > 0 ? b.Bottom : b.Top) + gm.Side * (th / 2 + cs * 0.02f)),
+        };
+        if (slot == 0 && !gm.DwarfBlock && gm.Lamps.Length > 0)
+            c.X = (gm.Lamps[0].X + gm.Lamps[^1].X) / 2;    // по середине огней, как раньше
+        gm.Label = c;
+        gm.LabelRect = new RectangleF(c.X - tw / 2, c.Y - th / 2, tw, th);
+        var anchor = new RectangleF(gm.Ax - 3, Math.Min(gm.Ay, gm.Sy) - 2, 6, Math.Abs(gm.Sy - gm.Ay) + 4);
+        var box = RectangleF.Union(RectangleF.Union(b, gm.LabelRect), anchor);
+        box.Inflate(3, 2);
+        gm.Box = box;
+        return gm;
+    }
+
+    /// <summary>Прямоугольник в кадре светофора — четырёхугольник на экране (с поворотом вокруг точки привязки).</summary>
+    static PointF[] Quad(SigGeom gm, RectangleF r)
+    {
+        var q = RectQ(r);
+        if (gm.Angle == 0) return q;
+        double a = gm.Angle * Math.PI / 180, cos = Math.Cos(a), sin = Math.Sin(a);
+        for (int i = 0; i < 4; i++)
+        {
+            double dx = q[i].X - gm.Ax, dy = q[i].Y - gm.Ay;
+            q[i] = new PointF((float)(gm.Ax + dx * cos - dy * sin), (float)(gm.Ay + dx * sin + dy * cos));
+        }
+        return q;
+    }
+
+    static PointF[] RectQ(RectangleF r) =>
+        new[] { new PointF(r.Left, r.Top), new PointF(r.Right, r.Top), new PointF(r.Right, r.Bottom), new PointF(r.Left, r.Bottom) };
+
+    /// <summary>Отрезок пути толщиной 2·hw — четырёхугольником.</summary>
+    static PointF[] SegQ(PointF p, PointF q, float hw)
+    {
+        float dx = q.X - p.X, dy = q.Y - p.Y, len = MathF.Sqrt(dx * dx + dy * dy);
+        if (len < 0.01f) return RectQ(new RectangleF(p.X - hw, p.Y - hw, 2 * hw, 2 * hw));
+        float nx = -dy / len * hw, ny = dx / len * hw;
+        return new[] { new PointF(p.X + nx, p.Y + ny), new PointF(q.X + nx, q.Y + ny), new PointF(q.X - nx, q.Y - ny), new PointF(p.X - nx, p.Y - ny) };
+    }
+
+    /// <summary>Пересекаются ли два выпуклых четырёхугольника (теорема о разделяющей оси).</summary>
+    static bool Overlap(PointF[] a, PointF[] b) => !Separated(a, b) && !Separated(b, a);
+
+    static bool Separated(PointF[] a, PointF[] b)
+    {
+        for (int i = 0; i < a.Length; i++)
+        {
+            var p = a[i]; var q = a[(i + 1) % a.Length];
+            float nx = -(q.Y - p.Y), ny = q.X - p.X;
+            float a0 = float.MaxValue, a1 = float.MinValue, b0 = float.MaxValue, b1 = float.MinValue;
+            foreach (var v in a) { float d = v.X * nx + v.Y * ny; a0 = Math.Min(a0, d); a1 = Math.Max(a1, d); }
+            foreach (var v in b) { float d = v.X * nx + v.Y * ny; b0 = Math.Min(b0, d); b1 = Math.Max(b1, d); }
+            if (a1 <= b0 || b1 <= a0) return true;
+        }
+        return false;
+    }
+
+    /// <summary>Препятствие раскладки: четырёхугольник и его габарит (габариты сравниваются первыми — так быстро).</summary>
+    sealed class Ob
+    {
+        public readonly PointF[] Q; public readonly RectangleF B;
+        /// <summary>Что это (для предупреждения «светофор закрывает …») и клетка.</summary>
+        public readonly string What, Key;
+        public Ob(PointF[] q, string what = null, string key = null)
+        {
+            Q = q; What = what; Key = key;
+            float x0 = q.Min(p => p.X), y0 = q.Min(p => p.Y), x1 = q.Max(p => p.X), y1 = q.Max(p => p.Y);
+            B = RectangleF.FromLTRB(x0, y0, x1, y1);
+        }
+    }
+
+    static int CountHits(Ob q, List<Ob> list)
+    {
+        int n = 0;
+        foreach (var o in list) if (o.B.IntersectsWith(q.B) && Overlap(q.Q, o.Q)) n++;
+        return n;
+    }
+
+    static bool HitsAny(Ob q, List<Ob> list, Ob except = null)
+    {
+        foreach (var o in list)
+            if (!ReferenceEquals(o, except) && o.B.IntersectsWith(q.B) && Overlap(q.Q, o.Q)) return true;
+        return false;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Отметка «светофор закрывает путь»: оранжевая пунктирная рамка вокруг огней и кружок «!».</summary>
+    static void DrawCoverMark(Graphics g, SigGeom gm, float cs)
+    {
+        var body = gm.Body;
+        body.Inflate(cs * 0.04f, cs * 0.04f);
+        var q = Quad(gm, body);
+        var orange = Color.FromArgb(0xf0, 0x8a, 0x00);
+        using (var p = new Pen(orange, Math.Max(1.5f, cs * 0.04f)) { DashPattern = new[] { 2f, 1.5f } }) g.DrawPolygon(p, q);
+        if (cs < 12) return;
+        var (at, rr) = CoverBadge(gm, cs);    // верхний правый угол
+        using (var b = new SolidBrush(orange)) g.FillEllipse(b, at.X - rr, at.Y - rr, 2 * rr, 2 * rr);
+        g.DrawString("!", GetFont(rr * 1.5f, true), Brushes.White, at, Center);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Текст с обводкой цветом фона: читается и там, где задевает линию пути или цвет участка.</summary>
+    static void DrawHaloText(Graphics g, string text, Font f, Brush b, PointF c)
+    {
+        using var path = new GraphicsPath();
+        path.AddString(text, f.FontFamily, (int)f.Style, f.Size, c, Center);
+        using (var halo = new Pen(Color.FromArgb(200, Pal.Bg), Math.Max(2f, f.Size * 0.28f)) { LineJoin = LineJoin.Round }) g.DrawPath(halo, path);
+        g.FillPath(b, path);
+    }
+
+    /// <summary>Клетки участка для подписи: прямые горизонтальные и переезды (если есть), слева направо.</summary>
+    static List<(int X, int Y)> SecLabelPool(Station st, List<string> keys)
+    {
+        var flat = keys.Where(k => { var t = st.Tiles[k]; return (t.T == "straight" && t.V == 0) || t.T == "crossing"; }).ToList();
+        return (flat.Count > 0 ? flat : keys).Select(Core.Parse).OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
+    }
+
+    /// <summary>Где подписать стрелку (доли клетки): место из раскладки, иначе как раньше (Core.SwitchLabelAt).</summary>
+    public static (float X, float Y) SwitchLabelFrac(Tile t) => swLabelAt.TryGetValue(t, out var p) ? p : Core.SwitchLabelAt(t);
+
+    /// <summary>Раскладка схемы (в координатах станции, клетка = Core.Cell, поэтому от масштаба не зависит): для каждого светофора —
+    /// первое место без наложений (по ходу на общем уровне → огни развёрнуты назад → дальше от пути на 0,15 и 0,3 клетки),
+    /// затем место подписи (под огнями → в ряд за огнями → позади мачты), затем места номеров стрелок.
+    /// Препятствия: линии путей, знаки, стрелочные указатели, надписи, названия путей в разрыве, подписи тормозных позиций,
+    /// уже поставленные светофоры и подписи.</summary>
+    public static void LayoutScheme(Station st)
+    {
+        float cs = Core.Cell;
+        sigPlaces.Clear(); swLabelAt.Clear(); scissorsTiles.Clear(); secLabelAt.Clear(); sigCovers.Clear(); brkLabelAt.Clear();
+        foreach (var (sa, sb) in Core.Scissors(st))
+            foreach (var k in sa.Concat(sb)) if (st.Tiles.TryGetValue(k, out var sct)) scissorsTiles.Add(sct);
+
+        var tracks = new List<Ob>();
+        var fixedQ = new List<Ob>();
+        float hw = cs * 0.09f;    // полтолщины линии пути с запасом
+        var sigs = new List<(Tile T, Signal S, float X, float Y, bool Dia)>();
+        foreach (var (k, t) in st.Tiles)
+        {
+            var (gx, gy) = Core.Parse(k);
+            float X = gx * cs, Y = gy * cs;
+            var c = new PointF(X + cs / 2, Y + cs / 2);
+            string what = TrackWhat(t);
+            foreach (var e in Core.EdgesOf(t))
+            {
+                tracks.Add(new Ob(SegQ(Pnt(X, Y, cs, e.A), c, hw), what, k));
+                if (e.B != null) tracks.Add(new Ob(SegQ(c, Pnt(X, Y, cs, e.B), hw), what, k));
+            }
+            if (t.Signs != null)
+                foreach (var s in t.Signs)
+                    fixedQ.Add(new Ob(RectQ(s.Type == "limit"
+                        ? new RectangleF(X + cs * 0.45f, Y + cs * 0.62f, cs * 0.1f, cs * 0.22f)
+                        : new RectangleF(X + cs * 0.25f, s.Dir != "L" ? Y + cs * 0.56f : Y + cs * 0.06f, cs * 0.5f, cs * 0.38f))));
+            if (t.T == "switch" && t.IsManual)
+            {
+                var v = Core.VariantOf(t);
+                float fx = v.Trunk is "W" or "NW" or "SW" ? 0.8f : 0.2f, fy = v.Minus.Contains('N') ? 0.84f : 0.16f;
+                fixedQ.Add(new Ob(RectQ(new RectangleF(X + cs * (fx - 0.12f), Y + cs * (fy - 0.11f), cs * 0.24f, cs * 0.22f))));
+            }
+            if (t.HasSigs)
+                for (int i = 0; i < t.Sigs.Count; i++)
+                    sigs.Add((t, t.Sigs[i], X, Y, Aspects.IsDiamond(st, new SignalEntry { Key = k, Idx = i, Sig = t.Sigs[i], Tile = t })));
+        }
+        foreach (var (k, tx) in st.Texts)
+        {
+            var (gx, gy) = Core.Parse(k);
+            var f = GetFont(Math.Max(6, (float)Math.Round(tx.Size > 0 ? tx.Size : 14)), true);
+            var sz = measure.MeasureString(string.IsNullOrEmpty(tx.Text) ? " " : tx.Text, f, PointF.Empty, StringFormat.GenericTypographic);
+            fixedQ.Add(new Ob(RectQ(new RectangleF(gx * cs + 3, gy * cs + cs / 2 - sz.Height / 2, sz.Width, sz.Height))));
+        }
+        foreach (var l in st.Labels) fixedQ.Add(new Ob(RectQ(LabelRect(l, 0, 0, cs, 1))));
+        var gapList = st.TrackGaps != false ? TrackGapList(st, 0, 0, cs) : new List<TrackGap>();
+        foreach (var gp in gapList)
+                fixedQ.Add(new Ob(RectQ(new RectangleF(gp.Center.X - gp.TextHalf, gp.Center.Y - cs * 0.17f, 2 * gp.TextHalf, cs * 0.34f))));
+
+        // 1) тела светофоров: сверху вниз, слева направо
+        // [ИЗМЕНЕНО 23.11.2026] на своём месте; занято — чуть дальше от пути. Огни не разворачиваются и на другую сторону пути
+        // светофор не переносится (по просьбе пользователя: это выглядело так, будто светофор сам поменял направление)
+        var cands = new[] { 0f, 0.15f, 0.3f, 0.45f };
+        var bodies = new List<Ob>();
+        var placed = new List<(Tile T, Signal S, float X, float Y, bool Dia, SigPlace P, Ob Body)>();
+        foreach (var e in sigs.OrderBy(q => q.Y).ThenBy(q => q.X))
+        {
+            SigPlace best = null; Ob bestQ = null;
+            foreach (var outv in cands)
+            {
+                var pl = new SigPlace { Out = outv };
+                var gm = GetSigGeom(e.T, e.S, e.X, e.Y, cs, e.Dia, pl);
+                var q = new Ob(Quad(gm, gm.Body));
+                if (!HitsAny(q, tracks) && !HitsAny(q, bodies) && !HitsAny(q, fixedQ)) { best = pl; bestQ = q; break; }
+            }
+            if (best == null)
+            {
+                // [ИЗМЕНЕНО 23.11.2026] свободного места нет — светофор остаётся на обычном месте (не уезжает от пути),
+                // рисуется полупрозрачным с «!»
+                best = new SigPlace();
+                var gm0 = GetSigGeom(e.T, e.S, e.X, e.Y, cs, e.Dia, best);
+                bestQ = new Ob(Quad(gm0, gm0.Body));
+                // что именно закрыто — для рамки «!», подсказки в «Свойствах» и вкладки «Проверка»
+                var what = tracks.Where(o => o.B.IntersectsWith(bestQ.B) && Overlap(bestQ.Q, o.Q)).Select(o => o.What).Distinct().ToList();
+                if (HitsAny(bestQ, bodies)) what.Add("другой светофор");
+                if (HitsAny(bestQ, fixedQ)) what.Add("знак или надпись");
+                sigCovers[e.S] = what;
+            }
+            bodies.Add(bestQ);
+            placed.Add((e.T, e.S, e.X, e.Y, e.Dia, best, bestQ));
+        }
+        // 2) подписи светофоров
+        var labels = new List<Ob>();
+        foreach (var e in placed)
+        {
+            Ob first = null;
+            bool ok = false;
+            for (int slot = 0; slot <= 2 && !ok; slot++)
+            {
+                e.P.Slot = slot;
+                var gm = GetSigGeom(e.T, e.S, e.X, e.Y, cs, e.Dia, e.P);
+                var q = new Ob(Quad(gm, gm.LabelRect));
+                first ??= q;
+                if (!HitsAny(q, tracks) && !HitsAny(q, fixedQ) && !HitsAny(q, bodies, e.Body) && !HitsAny(q, labels)) { labels.Add(q); ok = true; }
+            }
+            if (!ok) { e.P.Slot = 0; labels.Add(first); }
+            sigPlaces[e.S] = e.P;
+        }
+        // 3) номера стрелок: как раньше, а если место занято светофором или надписью — первое свободное в клетке
+        var nf = GetFont(cs * 0.3f, true);
+        var spots = new (float X, float Y)[] { (0.5f, 0.1f), (0.5f, 0.9f), (0.2f, 0.16f), (0.8f, 0.16f), (0.2f, 0.84f), (0.8f, 0.84f) };
+        foreach (var (k, t) in st.Tiles)
+        {
+            if (t.T != "switch") continue;
+            var (gx, gy) = Core.Parse(k);
+            var sz = measure.MeasureString(string.IsNullOrEmpty(t.Name) ? "?" : t.Name, nf, PointF.Empty, StringFormat.GenericTypographic);
+            Ob At((float X, float Y) f) =>
+                new Ob(RectQ(new RectangleF(gx * cs + f.X * cs - sz.Width / 2, gy * cs + f.Y * cs - sz.Height / 2, sz.Width, sz.Height)));
+            bool Free(Ob q, bool checkTracks) =>
+                !HitsAny(q, bodies) && !HitsAny(q, labels) && !HitsAny(q, fixedQ) && (!checkTracks || !HitsAny(q, tracks));
+            var choice = Core.SwitchLabelAt(t);
+            var dq = At(choice);
+            if (!Free(dq, false))
+                foreach (var sp in spots)
+                {
+                    var q = At(sp);
+                    if (Free(q, true)) { choice = sp; dq = q; break; }
+                }
+            labels.Add(dq);
+            swLabelAt[t] = choice;
+        }
+        // 3б) [ДОБАВЛЕНО 23.11.2026, слияние с веткой «подписи не налезают на пути и огни»] подписи тормозных позиций:
+        // сбоку от полосы, по другую сторону, дальше — первое свободное место (не на линии пути, не на огнях и подписях)
+        var bf = GetFont(cs * 0.24f, true);
+        foreach (var k in Core.BrakeLabelTiles(st))
+        {
+            if (!st.Tiles.TryGetValue(k, out var t) || t.Brk == null) continue;
+            var (gx, gy) = Core.Parse(k);
+            var p0 = BrakeLabelPos(t, gx * cs, gy * cs, cs);
+            var ctr = new PointF(gx * cs + cs / 2, gy * cs + cs / 2);
+            float vx = p0.X - ctr.X, vy = p0.Y - ctr.Y;
+            var sz = measure.MeasureString(t.Brk.Label ?? "", bf, PointF.Empty, StringFormat.GenericTypographic);
+            Ob bestB = null; PointF bestP = p0; int bestScore = int.MaxValue;
+            foreach (float kk in new[] { 1f, -1f, 1.35f, -1.35f, 1.7f, -1.7f })
+            {
+                var c = new PointF(ctr.X + vx * kk, ctr.Y + vy * kk);
+                var q = new Ob(RectQ(new RectangleF(c.X - sz.Width / 2, c.Y - sz.Height / 2, sz.Width, sz.Height)));
+                int score = 3 * CountHits(q, bodies) + 3 * CountHits(q, labels) + 2 * CountHits(q, fixedQ) + 2 * CountHits(q, tracks);
+                if (bestB == null || score < bestScore) { bestScore = score; bestB = q; bestP = c; }
+                if (score == 0) break;
+            }
+            labels.Add(bestB);
+            brkLabelAt[k] = new PointF(bestP.X / cs, bestP.Y / cs);
+        }
+
+        // 4) названия участков (кнопка «Названия»). [ИЗМЕНЕНО 23.11.2026] Порядок поиска места: в клетках участка (поближе к середине,
+        // под путём, над путём, у углов) → в пустой клетке рядом с участком → то же мельче (0,8). Свободного места нет нигде —
+        // где меньше всего наложений. Длинные имена коротких участков («М4-Turn10» на одной клетке) раньше ложились на пути и номера
+        if (st.SecLabels == true)
+        {
+            var gapSecs = new HashSet<string>(gapList.Select(gp => gp.Sec));
+            var fr = new (float X, float Y)[] { (0.5f, 0.88f), (0.5f, 0.12f), (0.25f, 0.85f), (0.75f, 0.85f), (0.25f, 0.15f), (0.75f, 0.15f) };
+            var around = new (int X, int Y)[] { (0, 1), (0, -1), (1, 0), (-1, 0), (1, 1), (-1, 1), (1, -1), (-1, -1) };
+            // короткие участки — первыми: у длинных больше вариантов
+            foreach (var (sec, keys) in Core.TilesBySection(st).OrderBy(p => p.Value.Count).ThenBy(p => p.Key, StringComparer.Ordinal))
+            {
+                if (gapSecs.Contains(sec)) continue;
+                var pool = SecLabelPool(st, keys);
+                int mid = (pool.Count - 1) / 2;
+                var near = pool.Select((p, i) => (p, i)).OrderBy(q => Math.Abs(q.i - mid)).Take(12).Select(q => q.p).ToList();
+                var secSpots = new List<PointF>();
+                foreach (var (x, y) in near) foreach (var (fx, fy) in fr) secSpots.Add(new PointF(x + fx, y + fy));
+                foreach (var (x, y) in near)
+                    foreach (var (dx, dy) in around)
+                        if (!st.Tiles.ContainsKey(Core.Key(x + dx, y + dy))) secSpots.Add(new PointF(x + dx + 0.5f, y + dy + 0.5f));
+                (PointF At, float Scale) pick = (new PointF(pool[mid].X + 0.5f, pool[mid].Y + 0.88f), 1f);
+                Ob pq = null;
+                int bestScore = int.MaxValue;
+                foreach (float scale in new[] { 1f, 0.8f })
+                {
+                    var sz = measure.MeasureString(sec, GetFont(cs * 0.26f * scale, false), PointF.Empty, StringFormat.GenericTypographic);
+                    foreach (var sp in secSpots)
+                    {
+                        var q = new Ob(RectQ(new RectangleF(sp.X * cs - sz.Width / 2, sp.Y * cs - sz.Height / 2, sz.Width, sz.Height)));
+                        int score = 3 * CountHits(q, bodies) + 3 * CountHits(q, labels) + 2 * CountHits(q, fixedQ) + 2 * CountHits(q, tracks);
+                        if (pq == null || score < bestScore) { bestScore = score; pick = (sp, scale); pq = q; }
+                        if (score == 0) break;
+                    }
+                    if (bestScore == 0) break;
+                }
+                labels.Add(pq);
+                secLabelAt[sec] = pick;
+            }
+        }
     }
 
     public static Color LampColor(Lamp l) => l switch
@@ -529,8 +974,7 @@ public static class Renderer
     /// [ИЗМЕНЕНО 05.11.2026] огни по показанию (мигающие мигают), мачта заградительного — в чёрно-белые полосы,
     /// у повторительного одна, у предупредительного две поперечные черты на мачте.</summary>
     public static void DrawSignal(Graphics g, Tile t, Signal sig, float x, float y, float cs,
-        Aspect aspect = null, bool label = true, bool ring = false, Color? ringColor = null, int alpha = 255, bool? diamond = null,
-        PointF? labelAt = null)
+        Aspect aspect = null, bool label = true, bool ring = false, Color? ringColor = null, int alpha = 255, bool? diamond = null)
     {
         // огонь ромбом: по умолчанию — заградительный и повторительный; предупредительный к заградительному
         // зависит от схемы (что впереди), поэтому его передаёт Render (Aspects.IsDiamond)
@@ -547,8 +991,9 @@ public static class Renderer
         aspect ??= Aspects.Static(sig, t);
         // в виде «Огни по ГОСТ» — полная головка: горящие огни раскладываются по её лампам
         bool lampTest = IsLampTest(sig);
-        var fullHead = GostLamps || lampTest ? Aspects.FullHead(sig, t, dia) : null;
-        var shown = GostLamps ? Aspects.OnFullHead(fullHead, aspect.Lamps) : aspect.Lamps;
+        bool fullColor = FullInColor(sig);    // [20.11.2026] маневровый — оба огня и в цветном виде
+        var fullHead = GostLamps || lampTest || fullColor ? Aspects.FullHead(sig, t, dia) : null;
+        var shown = GostLamps || fullColor ? Aspects.OnFullHead(fullHead, aspect.Lamps) : aspect.Lamps;
         if (lampTest)
         {
             // [ДОБАВЛЕНО 17.11.2026] проверка огней: горят все лампы своими цветами, «Н», указатель (8) и полоса
@@ -598,6 +1043,11 @@ public static class Renderer
         }
         // [ИЗМЕНЕНО 19.11.2026] головки: у каждой группы огней — свой скруглённый корпус (как на рисунках Инструкции по
         // сигнализации РК, приложения 1, 3); отдельная головка пригласительного у мачты — маленькая круглая. В виде ГОСТ — промежутки
+        // [ДОБАВЛЕНО 20.11.2026] мачта между головками: когда огни разбиты на головки или на мачте есть «окно» (указатель, полоса),
+        // линия мачты идёт от ножки до последней головки — головки не «висят» в воздухе
+        if (!gm.DwarfBlock && gm.Lamps.Length > 0 && (gm.Groups is { Length: > 1 } || !float.IsNaN(gm.IndX) || !float.IsNaN(gm.StripX0) || !float.IsNaN(gm.HumpX)
+                                                      || (!GostLamps && FullInColor(sig) && gm.Groups == null && gm.Lamps.Length > 1)))
+            g.DrawLine(pen, gm.Ax + gm.Fwd * cs * 0.12f, gm.Sy, gm.Lamps[^1].X, gm.Sy);
         var headCols = fullHead ?? Aspects.Head(sig, t);
         bool smallInv = !GostLamps && !dia && gm.Groups != null && gm.Groups[0] == 1 && gm.Groups.Length > 1
                         && Aspects.InvitationAtMast(sig, headCols);
@@ -647,13 +1097,14 @@ public static class Renderer
             g.FillEllipse(fill, rc);
             g.DrawEllipse(pen, rc);
         }
-        // [ДОБАВЛЕНО 13.11.2026] горочный и его повторитель — световой указатель за огнями (РУ-30-80 листы 45–47: «Г ⊢⊡◎○●⊘»);
-        // тёмный квадрат, при осаживании горит белая «Н»
+        // [ДОБАВЛЕНО 13.11.2026] горочный и его повторитель — световой указатель (РУ-30-80 листы 45–46, стр. 53–54: «Г ⊢□◎○●⊘»);
+        // тёмный квадрат, при осаживании горит белая «Н».
+        // [ИЗМЕНЕНО 20.11.2026] указатель у мачты, под огнями (на листах 45–46 квадрат сразу за знаком мачты «⊢»), а не над ними
         if (Aspects.HasIndicator(sig) && gm.Lamps.Length > 0)
         {
             var last = gm.Lamps[^1];
             float half = gm.R * 0.95f;
-            var c = new PointF(last.X + gm.Fwd * (gm.R + half + gm.R * 0.35f), last.Y);
+            var c = !float.IsNaN(gm.HumpX) ? new PointF(gm.HumpX, gm.Sy) : new PointF(last.X + gm.Fwd * (gm.R + half + gm.R * 0.35f), last.Y);
             var box = new RectangleF(c.X - half, c.Y - half, 2 * half, 2 * half);
             using (var bb = new SolidBrush(A(Pal.Dark, alpha))) g.FillRectangle(bb, box);
             g.DrawRectangle(pen, box.X, box.Y, box.Width, box.Height);
@@ -688,19 +1139,25 @@ public static class Renderer
         }
         // [ИЗМЕНЕНО 17.11.2026] зелёная светящаяся полоса (Инструкция РК п. 15, 19) — под основными огнями (над пригласительным),
         // поперёк ряда огней, как горизонтальная полоса на мачте; в редакторе не горит (сигналы с полосой — во второй программе)
+        // [ИЗМЕНЕНО 20.11.2026] полос может быть две (свойство «Зелёные полосы», Инструкция РК п. 15 подп. 3) — рядом, через промежуток
         if (sig.HasStrip && gm.Lamps.Length > 0)
         {
-            RectangleF bar;
-            if (!float.IsNaN(gm.StripX0))
-                bar = RectangleF.FromLTRB(Math.Min(gm.StripX0, gm.StripX1), gm.StripY - gm.R * 1.2f, Math.Max(gm.StripX0, gm.StripX1), gm.StripY + gm.R * 1.2f);
-            else
+            float x0, y0, w = gm.StripW > 0 ? gm.StripW : gm.R * 0.7f, sg = gm.StripGap > 0 ? gm.StripGap : gm.R * 0.35f;
+            if (!float.IsNaN(gm.StripX0)) { x0 = gm.StripX0; y0 = gm.StripY; }
+            else { var last = gm.Lamps[^1]; x0 = last.X + gm.Fwd * gm.R * 1.4f; y0 = last.Y; }
+            // [ИЗМЕНЕНО 23.11.2026] полоса горит по показанию (Aspect.Strips — маршрут по стрелкам пологих марок) и при проверке огней
+            using var bb = new SolidBrush(A(Color.FromArgb(0x1d, 0x4a, 0x2c), alpha));
+            using var lit = new SolidBrush(A(Pal.LampGreen, alpha));
+            using var bp = new Pen(A(Pal.LampGreen, alpha), Math.Max(1f, lw * 0.8f));
+            using var litPen = new Pen(A(Pal.Dark, alpha), Math.Max(1f, lw * 0.35f));
+            for (int j = 0; j < Math.Max(1, gm.Strips); j++)
             {
-                var last = gm.Lamps[^1];
-                float x0 = last.X + gm.Fwd * gm.R * 1.4f, x1 = x0 + gm.Fwd * gm.R * 0.7f;
-                bar = RectangleF.FromLTRB(Math.Min(x0, x1), last.Y - gm.R * 1.2f, Math.Max(x0, x1), last.Y + gm.R * 1.2f);
+                float a0 = x0 + gm.Fwd * j * (w + sg), a1 = a0 + gm.Fwd * w;
+                var bar = RectangleF.FromLTRB(Math.Min(a0, a1), y0 - gm.R * 1.2f, Math.Max(a0, a1), y0 + gm.R * 1.2f);
+                bool on = lampTest || j < aspect.Strips;
+                g.FillRectangle(on ? lit : bb, bar);
+                g.DrawRectangle(on ? litPen : bp, bar.X, bar.Y, bar.Width, bar.Height);    // горящая — в тёмной рамке: две полосы не сливаются
             }
-            using (var bb = new SolidBrush(A(lampTest ? Pal.LampGreen : Color.FromArgb(0x1d, 0x4a, 0x2c), alpha))) g.FillRectangle(bb, bar);
-            using (var bp = new Pen(A(Pal.LampGreen, alpha), Math.Max(1f, lw * 0.8f))) g.DrawRectangle(bp, bar.X, bar.Y, bar.Width, bar.Height);
         }
         if (label && cs >= 14)
         {
@@ -708,8 +1165,7 @@ public static class Renderer
             using var tb = new SolidBrush(A(named ? Pal.Text : Pal.Bad, alpha));
             // [ДОБАВЛЕНО 09.11.2026] «только чтение» (показание с другой станции) — значок ↔ у имени
             var text = (named ? sig.Name : "?") + (sig.IsReadOnly ? " ↔" : "");
-            // [ИЗМЕНЕНО 23.11.2026] labelAt — место, свободное от путей и огней (PlaceLabels); у повёрнутого — как было
-            g.DrawString(text, GetFont(cs * 0.27f, true), tb, labelAt != null && gm.Angle == 0 ? labelAt.Value : gm.Label, Center);
+            g.DrawString(text, GetFont(cs * 0.27f, true), tb, gm.Label, Center);    // место подписи — из раскладки (SigPlace.Slot)
         }
         if (ring)
         {
@@ -779,216 +1235,10 @@ public static class Renderer
         }
     }
 
-    // =================================================================
-    //  [ДОБАВЛЕНО 23.11.2026] РАССТАНОВКА ПОДПИСЕЙ — как на ручной схеме Алгабаса и в «Станции по схеме»
-    //  (SchemePanel.PlaceLabels): подпись по клетке налезала на огни светофора соседней клетки, на путь и на другую
-    //  подпись. Каждая подпись пробует места от лучшего (обычное место) к запасным — сдвиг вдоль пути, по другую
-    //  сторону пути, дальше от огней, сбоку от огней — и берёт первое свободное (нет — где перекрытие меньше).
-    //  Порядок: светофоры → стрелки → ТП → участки; поставленная подпись — препятствие для следующих.
-    //  Ничего в схеме не меняется — только где рисуется текст. Повёрнутые светофоры (вдоль наклонного пути) — как были.
-    // =================================================================
-    public sealed class LabelLayout
-    {
-        public readonly Dictionary<string, PointF> Sw = new(), Brk = new(), Sec = new(), Sig = new();
-        internal readonly List<RectangleF> Boxes = new();
-        internal readonly List<(PointF A, PointF B)> Segs = new();
-    }
-
-    static SizeF TextBox(string text, Font f)
-    {
-        var sz = measure.MeasureString(text, f, PointF.Empty, StringFormat.GenericTypographic);
-        return new SizeF(sz.Width + 4, f.Size * 0.82f + 2);    // шрифт в пикселях; высота — буквы, без межстрочного
-    }
-
-    static RectangleF Around(PointF c, SizeF sz) => new(c.X - sz.Width / 2, c.Y - sz.Height / 2, sz.Width, sz.Height);
-
-    static LabelLayout PlaceLabels(Station st, List<(string K, int X, int Y, Tile T)> entries, float ox, float oy, float cs, float zoom,
-                                   HashSet<string> gapSecs)
-    {
-        var L = new LabelLayout();
-        float SX(float gx) => ox + gx * cs;
-        float SY(float gy) => oy + gy * cs;
-
-        // ---- препятствия: пути, огни, объекты, надписи ----
-        foreach (var e in entries)
-        {
-            float x = SX(e.X), y = SY(e.Y);
-            var c = new PointF(x + cs / 2, y + cs / 2);
-            foreach (var ed in Core.EdgesOf(e.T))
-            {
-                var pa = Pnt(x, y, cs, ed.A);
-                if (ed.B == null)
-                {
-                    L.Segs.Add((pa, c));
-                    if (e.T.T == "exit") L.Segs.Add((c, Pnt(x, y, cs, Core.Opp[ed.A])));
-                    else L.Boxes.Add(new RectangleF(c.X - cs * 0.08f, c.Y - cs * 0.3f, cs * 0.16f, cs * 0.6f));   // упор
-                    continue;
-                }
-                var pb = Pnt(x, y, cs, ed.B);
-                if (Core.Opp[ed.A] == ed.B) L.Segs.Add((pa, pb));
-                else { L.Segs.Add((pa, c)); L.Segs.Add((c, pb)); }
-            }
-        }
-        foreach (var (k, o) in st.Objects)
-        {
-            var (bx, by) = Core.Parse(k);
-            L.Boxes.Add(new RectangleF(SX(bx), SY(by), o.W * cs, o.H * cs));
-        }
-        foreach (var (k, tx) in st.Texts)
-        {
-            var (x, y) = Core.Parse(k);
-            var sz = TextBox(tx.Text ?? "", GetFont(Math.Max(6, (float)Math.Round((tx.Size > 0 ? tx.Size : 14) * zoom)), true));
-            L.Boxes.Add(new RectangleF(SX(x) + 3, SY(y) + cs / 2 - sz.Height / 2, sz.Width, sz.Height));
-        }
-        foreach (var l in st.Labels) L.Boxes.Add(LabelRect(l, ox, oy, cs, zoom));
-
-        var sigs = new List<(string Key, SigGeom Gm, string Text)>();
-        foreach (var e in entries)
-        {
-            if (!e.T.HasSigs) continue;
-            for (int i = 0; i < e.T.Sigs.Count; i++)
-            {
-                var sig = e.T.Sigs[i];
-                var gm = GetSigGeom(e.T, sig, SX(e.X), SY(e.Y), cs,
-                    Aspects.IsDiamond(st, new SignalEntry { Key = e.K, Idx = i, Sig = sig, Tile = e.T }));
-                if (gm.Angle != 0)
-                {
-                    // повёрнутый — весь (с подписью) препятствие: углы прямоугольника после поворота
-                    double a = gm.Angle * Math.PI / 180, ca = Math.Cos(a), sa = Math.Sin(a);
-                    var pts = new[] { new PointF(gm.Box.Left, gm.Box.Top), new PointF(gm.Box.Right, gm.Box.Top), new PointF(gm.Box.Left, gm.Box.Bottom), new PointF(gm.Box.Right, gm.Box.Bottom) }
-                        .Select(p => new PointF((float)(gm.Ax + (p.X - gm.Ax) * ca - (p.Y - gm.Ay) * sa), (float)(gm.Ay + (p.X - gm.Ax) * sa + (p.Y - gm.Ay) * ca))).ToList();
-                    L.Boxes.Add(RectangleF.FromLTRB(pts.Min(p => p.X), pts.Min(p => p.Y), pts.Max(p => p.X), pts.Max(p => p.Y)));
-                    continue;
-                }
-                float r = gm.R * 1.3f;
-                foreach (var lp in gm.Lamps) L.Boxes.Add(new RectangleF(lp.X - r, lp.Y - r, 2 * r, 2 * r));
-                L.Segs.Add((new PointF(gm.Ax, gm.Ay), new PointF(gm.Ax, gm.Sy)));   // мачта / основание
-                sigs.Add((e.K + "#" + i, gm, (string.IsNullOrEmpty(sig.Name) ? "?" : sig.Name) + (sig.IsReadOnly ? " ↔" : "")));
-            }
-        }
-
-        // ---- светофоры: обычное место (за огнями), сдвиг, дальше, сбоку от огней ----
-        var fSig = GetFont(cs * 0.27f, true);
-        foreach (var (key, gm, text) in sigs)
-        {
-            var sz = TextBox(text, fSig);
-            var c = new List<PointF> { gm.Label };
-            float step = cs * 0.15f;
-            foreach (var dx in new[] { step, -step, 2 * step, -2 * step }) c.Add(new(gm.Label.X + dx, gm.Label.Y));
-            if (gm.Lamps.Length > 0)
-            {
-                var last = gm.Lamps[^1];
-                float far = gm.Fwd > 0 ? gm.Lamps.Max(p => p.X) + gm.R : gm.Lamps.Min(p => p.X) - gm.R;
-                c.Add(new(far + gm.Fwd * (sz.Width / 2 + 3), last.Y));                                            // за последним огнём
-                c.Add(new(gm.Ax - gm.Fwd * (sz.Width / 2 + 4), gm.Lamps[0].Y));                                   // у мачты
-            }
-            foreach (var k in new[] { 1f, 2f, 3f })
-                foreach (var dx in new[] { 0f, step, -step, 2 * step, -2 * step })
-                    c.Add(new(gm.Label.X + dx, gm.Label.Y + gm.Side * k * cs * 0.13f));
-            L.Sig[key] = Pick(L, sz, c);
-        }
-
-        // ---- стрелки: у остряка по сторону, где нет отклонения; сдвиг вдоль пути; по другую сторону; дальше ----
-        var fSw = GetFont(cs * 0.3f, true);
-        foreach (var e in entries)
-        {
-            if (e.T.T != "switch") continue;
-            var lp = SwitchLabelPos(e.T, SX(e.X), SY(e.Y), cs);
-            var sz = TextBox(string.IsNullOrEmpty(e.T.Name) ? "?" : e.T.Name, fSw);
-            float cy = SY(e.Y) + cs / 2, side = lp.Y < cy ? -1 : 1, dy0 = Math.Max(Math.Abs(lp.Y - cy), sz.Height / 2 + 4);
-            var c = new List<PointF>();
-            foreach (var (sgn, dy) in new[] { (side, dy0), (-side, dy0), (side, dy0 + cs * 0.2f), (-side, dy0 + cs * 0.2f), (side, dy0 + cs * 0.4f) })
-                foreach (var dx in new[] { 0f, -0.15f, 0.15f, -0.3f, 0.3f, -0.45f, 0.45f, -0.65f, 0.65f })
-                    c.Add(new(lp.X + dx * cs, cy + sgn * dy));
-            L.Sw[e.K] = Pick(L, sz, c);
-        }
-
-        // ---- тормозные позиции: сбоку от полосы, с любой стороны ----
-        var fBrk = GetFont(cs * 0.24f, true);
-        var brk = new HashSet<string>(Core.BrakeLabelTiles(st));
-        foreach (var e in entries)
-        {
-            if (!brk.Contains(e.K)) continue;
-            var bp = BrakeLabelPos(e.T, SX(e.X), SY(e.Y), cs);
-            var ctr = new PointF(SX(e.X) + cs / 2, SY(e.Y) + cs / 2);
-            float vx = bp.X - ctr.X, vy = bp.Y - ctr.Y;
-            var c = new List<PointF>();
-            foreach (var k in new[] { 1f, -1f, 1.35f, -1.35f, 1.7f, -1.7f }) c.Add(new(ctr.X + vx * k, ctr.Y + vy * k));
-            L.Brk[e.K] = Pick(L, TextBox(e.T.Brk.Label ?? "", fBrk), c);
-        }
-
-        // ---- участки (галочка «Подписи участков и путей»): у средней клетки, под / над путём, соседние клетки ----
-        if (st.SecLabels == true)
-        {
-            var fSec = GetFont(cs * 0.26f, false);
-            var visible = new HashSet<string>(entries.Select(e => e.K));
-            foreach (var (sec, keys) in Core.TilesBySection(st))
-            {
-                if (gapSecs.Contains(sec)) continue;
-                var flat = keys.Where(k => { var t = st.Tiles[k]; return (t.T == "straight" && t.V == 0) || t.T == "crossing"; }).ToList();
-                var pool = (flat.Count > 0 ? flat : keys).Select(Core.Parse).OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
-                int mid = (pool.Count - 1) / 2;
-                if (!visible.Contains(Core.Key(pool[mid].X, pool[mid].Y))) continue;
-                var c = new List<PointF>();
-                foreach (var d in new[] { 0, -1, 1, -2, 2, -3, 3 })
-                {
-                    int i = mid + d;
-                    if (i < 0 || i >= pool.Count) continue;
-                    var (x, y) = pool[i];
-                    c.Add(new(SX(x) + cs / 2, SY(y) + cs * 0.88f));
-                    c.Add(new(SX(x) + cs / 2, SY(y) + cs * 0.12f));
-                }
-                // как раньше: первое — под средней клеткой; если занято — над ней, потом соседние клетки
-                L.Sec[sec] = Pick(L, TextBox(sec, fSec), c);
-            }
-        }
-        return L;
-    }
-
-    static PointF Pick(LabelLayout L, SizeF sz, List<PointF> cands)
-    {
-        PointF best = cands[0];
-        float bestCost = float.MaxValue;
-        foreach (var c in cands)
-        {
-            float k = LabelCost(L, Around(c, sz));
-            if (k < bestCost) { bestCost = k; best = c; }
-            if (k <= 0) break;
-        }
-        L.Boxes.Add(Around(best, sz));
-        return best;
-    }
-
-    static float LabelCost(LabelLayout L, RectangleF r)
-    {
-        float cost = 0;
-        foreach (var b in L.Boxes)
-            if (r.IntersectsWith(b)) { var i = RectangleF.Intersect(r, b); cost += 20 + i.Width * i.Height; }
-        var thick = RectangleF.Inflate(r, 3f, 3f);   // пол-толщины пути и зазор
-        foreach (var (a, b) in L.Segs)
-            if (SegHitsRect(a, b, thick)) cost += 400;
-        return cost;
-    }
-
-    /// <summary>Отрезок задевает прямоугольник (отсечение Лианга — Барски).</summary>
-    static bool SegHitsRect(PointF a, PointF b, RectangleF r)
-    {
-        float t0 = 0, t1 = 1, dx = b.X - a.X, dy = b.Y - a.Y;
-        bool Clip(float p, float q)
-        {
-            if (p == 0) return q >= 0;
-            float t = q / p;
-            if (p < 0) { if (t > t1) return false; if (t > t0) t0 = t; }
-            else { if (t < t0) return false; if (t < t1) t1 = t; }
-            return true;
-        }
-        return Clip(-dx, a.X - r.Left) && Clip(dx, r.Right - a.X) && Clip(-dy, a.Y - r.Top) && Clip(dy, r.Bottom - a.Y);
-    }
-
     /// <summary>Где написать номер стрелки: с той стороны, куда НЕ уходит отклонение.</summary>
     public static PointF SwitchLabelPos(Tile t, float x, float y, float cs)
     {
-        var (fx, fy) = Core.SwitchLabelAt(t);    // [ИЗМЕНЕНО 12.11.2026] общее с «Станцией по схеме» и экспортом
+        var (fx, fy) = SwitchLabelFrac(t);    // [ИЗМЕНЕНО 23.11.2026] место из раскладки (не под светофором); по умолчанию — Core.SwitchLabelAt
         return new PointF(x + cs * fx, y + cs * fy);
     }
 
@@ -1190,6 +1440,7 @@ public static class Renderer
         float SY(float gy) => oy + gy * cs;
 
         g.Clear(Pal.Bg);
+        LayoutScheme(st);    // [ДОБАВЛЕНО 23.11.2026] места светофоров, подписей и номеров стрелок без наложений
 
         int gx0 = (int)Math.Floor(-ox / cs) - 1, gx1 = (int)Math.Ceiling((W - ox) / cs) + 1;
         int gy0 = (int)Math.Floor(-oy / cs) - 1, gy1 = (int)Math.Ceiling((H - oy) / cs) + 1;
@@ -1305,10 +1556,6 @@ public static class Renderer
             }
         }
 
-        // ---- [ДОБАВЛЕНО 23.11.2026] где писать подписи, чтобы не налезали на пути, огни и друг на друга ----
-        var lay = cs >= 14 ? PlaceLabels(st, entries.Where(e => !IsHidden(e.K)).ToList(), ox, oy, cs, ui.Cam.Z,
-                                           new HashSet<string>(gaps.Select(gp => gp.Sec))) : null;
-
         // ---- номера стрелок ----
         if (cs >= 14)
         {
@@ -1318,7 +1565,7 @@ public static class Renderer
             foreach (var e in entries)
             {
                 if (e.T.T != "switch" || IsHidden(e.K)) continue;
-                var lp = lay != null && lay.Sw.TryGetValue(e.K, out var q) ? q : SwitchLabelPos(e.T, SX(e.X), SY(e.Y), cs);
+                var lp = SwitchLabelPos(e.T, SX(e.X), SY(e.Y), cs);    // место — из раскладки (LayoutScheme)
                 bool named = !string.IsNullOrEmpty(e.T.Name);
                 g.DrawString(named ? e.T.Name : "?", f, named ? bt : bb, lp, Center);
             }
@@ -1335,7 +1582,8 @@ public static class Renderer
                 if (IsHidden(k) || !st.Tiles.TryGetValue(k, out var t)) continue;
                 var (x, y) = Core.Parse(k);
                 if (!Visible(x, y)) continue;
-                g.DrawString(t.Brk.Label, f, bt, lay != null && lay.Brk.TryGetValue(k, out var q) ? q : BrakeLabelPos(t, SX(x), SY(y), cs), Center);
+                // [ИЗМЕНЕНО 23.11.2026, слияние] место — из раскладки: подпись не на линии пути (как в ветке с PlaceLabels)
+                g.DrawString(t.Brk.Label, f, bt, brkLabelAt.TryGetValue(k, out var bq) ? new PointF(SX(bq.X), SY(bq.Y)) : BrakeLabelPos(t, SX(x), SY(y), cs), Center);
             }
         }
 
@@ -1357,11 +1605,16 @@ public static class Renderer
             foreach (var (sec, keys) in Core.TilesBySection(st))
             {
                 if (gapSecs.Contains(sec)) continue;
-                var flat = keys.Where(k => { var t = st.Tiles[k]; return (t.T == "straight" && t.V == 0) || t.T == "crossing"; }).ToList();
-                var pool = (flat.Count > 0 ? flat : keys).Select(Core.Parse).OrderBy(p => p.X).ThenBy(p => p.Y).ToList();
-                var (x, y) = pool[(pool.Count - 1) / 2];
-                if (!Visible(x, y)) continue;
-                g.DrawString(sec, f, b, lay != null && lay.Sec.TryGetValue(sec, out var q) ? q : new PointF(SX(x) + cs / 2, SY(y) + cs * 0.88f), Center);
+                // [ИЗМЕНЕНО 23.11.2026] место и размер — из раскладки (не на светофоре, номере стрелки, другой подписи, пути)
+                if (!secLabelAt.TryGetValue(sec, out var lp))
+                {
+                    var pool = SecLabelPool(st, keys);
+                    var (px, py) = pool[(pool.Count - 1) / 2];
+                    lp = (new PointF(px + 0.5f, py + 0.88f), 1f);
+                }
+                var at = lp.At;
+                if (!Visible((int)Math.Floor(at.X), (int)Math.Floor(at.Y))) continue;
+                DrawHaloText(g, sec, lp.Scale < 1 ? GetFont(cs * 0.26f * lp.Scale, false) : f, b, new PointF(SX(at.X), SY(at.Y)));
             }
         }
 
@@ -1386,12 +1639,16 @@ public static class Renderer
                 var r = new SigRef(e.K, i);
                 bool pending = test && T.Pending == r;
                 bool selected = !test && ui.SelSig == r;
+                bool dia = Aspects.IsDiamond(st, new SignalEntry { Key = e.K, Idx = i, Sig = e.T.Sigs[i], Tile = e.T });
+                // [ДОБАВЛЕНО 23.11.2026] светофор, которому не нашлось места, — полупрозрачный (стрелку / изгиб под ним видно)
+                bool covers = sigCovers.ContainsKey(e.T.Sigs[i]);
                 DrawSignal(g, e.T, e.T.Sigs[i], SX(e.X), SY(e.Y), cs,
                     aspect: test && T.Aspects.TryGetValue(e.K + "#" + i, out var asp) ? asp : null,
                     ring: selected || pending,
                     ringColor: pending ? Color.White : Pal.Sel,
-                    diamond: Aspects.IsDiamond(st, new SignalEntry { Key = e.K, Idx = i, Sig = e.T.Sigs[i], Tile = e.T }),
-                    labelAt: lay != null && lay.Sig.TryGetValue(e.K + "#" + i, out var lp) ? lp : null);
+                    alpha: covers ? 150 : 255,
+                    diamond: dia);
+                if (covers && !test) DrawCoverMark(g, GetSigGeom(e.T, e.T.Sigs[i], SX(e.X), SY(e.Y), cs, dia), cs);
             }
         }
 

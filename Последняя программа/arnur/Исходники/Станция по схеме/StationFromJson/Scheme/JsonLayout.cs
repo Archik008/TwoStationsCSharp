@@ -44,6 +44,10 @@ public class JsonLayout
     static readonly string[] L_ENTRY = { "yellow", "green", "red", "yellow1", "white" };
     static readonly string[] L_EXIT = { "yellow", "green", "red", "white" };
     static readonly string[] L_SHUNT = { "white", "blue" };
+    // [ДОБАВЛЕНО 20.11.2026] как в конструкторе: выходной / маршрутный с главного пути — 5 огней (второй жёлтый для «двух жёлтых»,
+    // РУ-30-80 стр. 9, 14; Инструкция РК п. 18); маневровый с красным вместо синего — Инструкция РК п. 98
+    static readonly string[] L_EXIT_MAIN = { "yellow", "green", "red", "yellow1", "white" };
+    static readonly string[] L_SHUNT_RED = { "white", "red" };
     static readonly string[] L_BLOCK = { "yellow", "green", "red" };
     static readonly string[] L_NEIGHBOR = { "yellow", "red", "yellow1", "white" };
     // [ДОБАВЛЕНО 13.11.2026] горочный Г и повторитель ПГ: от мачты лунно-белый, зелёный, красный, жёлтый (РУ-30-80 листы 46, 47;
@@ -97,6 +101,9 @@ public class JsonLayout
     public TrackSection SectionByName(string n) => n != null && secs.TryGetValue(n, out var s) ? s : null;
     public string NameOf(TrackSection s) => secs.FirstOrDefault(p => p.Value == s).Key;
     readonly HashSet<string> relabeled = new();   // одиночные стрелки с номером из настройки — тот же номер и на схеме
+    // [ДОБАВЛЕНО 23.11.2026] для жёлтого маршрута: клетки автомаршрута (из редактора) и куски рисунка каждой клетки
+    readonly Dictionary<RailRoute, List<string>> routeTiles = new();
+    readonly Dictionary<string, List<(TrackPiece P, string A, string B, bool Run)>> tilePieces = new();
 
     public JsonLayout(Interlocking il, Ed.Station st, string fileName, SchemeSettings set = null)
     {
@@ -122,7 +129,9 @@ public class JsonLayout
         BuildAutoSignals();
         BuildCrossings();
         BuildGeometry();
-        foreach (var r in View.Routes) r.Pieces = RoutePainter.Compute(G, r);
+        // [ИЗМЕНЕНО 23.11.2026] жёлтые куски маршрута — по клеткам маршрута из редактора (RoutePieces); раньше — обход от ножки
+        // светофора (RoutePainter), который не находил ни одного куска, если светофор стоит не на стыке участков
+        foreach (var r in View.Routes) { r.Pieces = RoutePieces(r); r.How = HowText(r); }
         BuildSim();
         if (St.Objects.Count > 0)
             Notes.Add($"Объекты схемы (вокзал, часы, амперметр: {St.Objects.Count}) в программе станции пока не показываются.");
@@ -255,6 +264,9 @@ public class JsonLayout
                 : $"Стрелка {label}";
             var sw = IL.AddSwitchL(Unique(label), label, title, ss);
             sw.Plus = plus0;
+            // [ДОБАВЛЕНО 23.11.2026] марка крестовины из конструктора — для зелёных полос (у спаренных — самая крутая; не задана у одной — 0)
+            var marks = keys.Select(k => Ed.Aspects.MarkN(St.Tiles[k].Mark)).ToList();
+            sw.Mark = marks.Contains(0) ? 0 : marks.Min();
             View.Switches.Add(sw);
             swByGroup[g] = sw;
         }
@@ -303,12 +315,29 @@ public class JsonLayout
                     Notes.Add($"{kindName} светофор {name}: таких светофоров в программах станций пока нет — на схеме не показан.");
                     continue;
             }
+            // [ДОБАВЛЕНО 20.11.2026] огни — как в конструкторе
+            if (e.Sig.Kind is "exit" or "route" && Ed.Aspects.IsMainTrack(e.Tile.Sec)) lamps = L_EXIT_MAIN;
+            if (e.Sig.Kind == "shunt" && e.Sig.IsRedShunt) lamps = L_SHUNT_RED;
             var s = IL.AddSignal(new RailSignal
             {
                 Id = Unique(name), Label = name, Title = $"{kindName} {name}", Kind = kind, Dir = dir, Lamps = lamps
             });
             if (kind == SignalKind.Controlled) s.Approach = SecOfTile(e.Key);
             s.At = SecOfTile(e.Key);    // [ДОБАВЛЕНО 16.11.2026] для клика вторым светофором (RouteFinder.Find)
+            // [ДОБАВЛЕНО 20.11.2026] элементы из конструктора: головки, зелёная полоса, маршрутный указатель
+            s.Heads = e.Sig.HeadGroups(lamps.Length);
+            s.Strip = e.Sig.HasStrip;
+            s.StripCount = e.Sig.StripCount;             // [20.11.2026] одна или две полосы
+            s.StripEntry = e.Sig.Kind is "entry" or "route";    // [23.11.2026] п. 15 (приём) или п. 19 (отправление)
+            if (e.Sig.HasRouteInd)
+            {
+                s.RouteInd = true;
+                s.RouteIndOwnMast = e.Sig.RouteIndOwnMast == true;
+                s.RouteIndGreen = Ed.Aspects.RouteIndColor(e.Sig.Kind) == Ed.Lamp.Green;
+                var entry = e;
+                var sig = s;
+                s.RouteIndText = () => RouteIndTextFor(entry, sig);
+            }
             if (e.Sig.Kind == "hump") { s.Hump = HumpMode.Stop; s.Indicator = true; }       // [ДОБАВЛЕНО 13.11.2026]
             if (e.Sig.Kind == "humprep") s.Indicator = true;
             if (e.Sig.Kind == "entry") View.InviteSignals.Add(s);
@@ -318,6 +347,26 @@ public class JsonLayout
             tileOfSig[s] = e.Key;
             sigs.Add((e, s));
         }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 20.11.2026] Номер пути на маршрутном указателе, пока маршрут от светофора открыт: у входного —
+    /// путь приёма (путь назначения), у остальных — путь, с которого отправление (позади светофора, по стрелкам как стоят
+    /// сейчас); у маневрового без пути позади — путь назначения. Как в конструкторе (Aspects.RouteIndText).</summary>
+    string RouteIndTextFor(Ed.SignalEntry e, RailSignal s)
+    {
+        var r = IL.ActiveRoutes.FirstOrDefault(x => x.Start == s);
+        if (r == null || !(AspectInfo.IsPermissive(s.Aspect) || s.Aspect == Aspect.White)) return null;
+        string sec;
+        if (e.Sig.Kind == "entry") sec = r.ExitSection != null ? null : NameOf(r.Dest);
+        else
+        {
+            // положения стрелок — живые (из зависимостей), а не из файла
+            foreach (var (k, t) in St.Tiles)
+                if (t.T == "switch" && swByGroup.TryGetValue(TC.SwitchGroup(k, t), out var sw)) t.Plus = sw.ShownPlus ? null : false;
+            sec = Ed.Aspects.TrackBehind(St, e);
+            if (sec == null && e.Sig.Kind == "shunt" && r.ExitSection == null) sec = NameOf(r.Dest);
+        }
+        return string.IsNullOrEmpty(sec) ? null : TC.TrackNo(sec) ?? sec;
     }
 
     /// <summary>[ДОБАВЛЕНО 13.11.2026] Повторитель горочного — какой горочный он повторяет: первый горочный впереди по ходу
@@ -397,6 +446,25 @@ public class JsonLayout
 
     readonly HashSet<string> loopWarned = new();
 
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Следующий поездной светофор по ходу от начала маршрута, со стрелками в положении маршрута
+    /// (у маршрута приёма — выходной в конце пути). End маршрута — встречный светофор для второго клика, по нему показание
+    /// считать нельзя: входной не видел, открыт ли выходной впереди (был жёлтый вместо зелёного, полоса не загоралась).</summary>
+    RailSignal AheadSignal(Ed.Route r)
+    {
+        var se = TC.AllSignals(St).FirstOrDefault(x => RefKey(x.Ref) == RefKey(r.Start));
+        if (se == null) return null;
+        var saved = new Dictionary<string, bool?>();
+        foreach (var x in r.Switches)
+            foreach (var k in x.Keys)
+                if (St.Tiles.TryGetValue(k, out var t)) { saved[k] = t.Plus; t.Plus = x.Plus ? null : false; }
+        try
+        {
+            var a = Ed.Aspects.MainAhead(St, se, null);
+            return a != null && sigByRef.TryGetValue(RefKey(a.Ref), out var rs) ? rs : null;
+        }
+        finally { foreach (var (k, v) in saved) St.Tiles[k].Plus = v; }
+    }
+
     void BuildRoutes()
     {
         var customs = BuildCustomRoutes();
@@ -455,8 +523,10 @@ public class JsonLayout
             rr.Sections.AddRange(r.Sections.Where(n => secs.ContainsKey(n) && !(r.Shunt && n == r.Dest)).Select(n => secs[n]));
             foreach (var x in r.Switches)
                 if (swByGroup.TryGetValue(x.Group, out var sw)) rr.Switches.Add((sw, x.Plus));
+            if (!r.Shunt) rr.Ahead = AheadSignal(r);    // [23.11.2026] следующий по ходу — для показания (зелёный / полосы)
             IL.AddRoute(rr);
             View.Routes.Add(rr);
+            routeTiles[rr] = r.Tiles;    // [23.11.2026] для жёлтого маршрута (RoutePieces)
             // [ДОБАВЛЕНО 18.11.2026] маршрут заходит на один и тот же участок дважды (участок обходит петлю или съезд) —
             // в ЭЦ так не бывает: поезд не поймёт, куда ехать, посекционное размыкание путается. Схему надо поправить.
             var order = new List<string>();
@@ -552,6 +622,8 @@ public class JsonLayout
             s.Protects = step?.Section;
             // следующий светофор по ходу
             var cur = step;
+            // [ДОБАВЛЕНО 23.11.2026] уже на первой границе другой светофор (проходной стоит внутри участка перед входным) — он и следующий
+            if (cur?.Signal != null && cur.Signal != s) { s.Next = cur.Signal; cur = null; }
             for (int i = 0; i < 60 && cur != null && cur.Section != null; i++)
             {
                 cur = Step(cur.Section, s.Dir, live: false);
@@ -736,8 +808,8 @@ public class JsonLayout
             int j = i;
             while (j + 1 < flat.Count && flat[j + 1].XY.Y == flat[i].XY.Y && flat[j + 1].XY.X == flat[j].XY.X + 1 &&
                    (flat[j + 1].T.Sec ?? "") == (flat[i].T.Sec ?? "") && !SplitAfter(flat[j].K) && !SplitBefore(flat[j + 1].K)) j++;
-            g.Piece(Pid(), Sid(flat[i].T), T(Pt(flat[i].K, "W")), T(Pt(flat[j].K, "E")));
-            for (int q = i; q <= j; q++) done.Add(flat[q].K);
+            var run = g.Piece(Pid(), Sid(flat[i].T), T(Pt(flat[i].K, "W")), T(Pt(flat[j].K, "E")));
+            for (int q = i; q <= j; q++) { done.Add(flat[q].K); AddTp(flat[q].K, run, "W", "E", true); }
             i = j + 1;
         }
         foreach (var (k, t) in St.Tiles)
@@ -748,18 +820,18 @@ public class JsonLayout
             if (t.T == "switch")
             {
                 var sw = swByGroup[TC.SwitchGroup(k, t)];
-                g.Piece(Pid(), Sid(t), T(Pt(k, v.Trunk)), T(c));
-                g.Branch(Pid(), Sid(t), sw.Id, true, true, T(c), T(Pt(k, v.Plus)));
-                g.Branch(Pid(), Sid(t), sw.Id, false, true, T(c), T(Pt(k, v.Minus)));
+                AddTp(k, g.Piece(Pid(), Sid(t), T(Pt(k, v.Trunk)), T(c)), v.Trunk, null, false);
+                AddTp(k, g.Branch(Pid(), Sid(t), sw.Id, true, true, T(c), T(Pt(k, v.Plus))), v.Plus, null, false);
+                AddTp(k, g.Branch(Pid(), Sid(t), sw.Id, false, true, T(c), T(Pt(k, v.Minus))), v.Minus, null, false);
             }
             else if (t.T == "buffer")
             {
-                g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(c));
+                AddTp(k, g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(c)), v.Ends[0], null, false);
                 g.Buffers.Add(c);
             }
             else if (t.T == "exit")
             {
-                g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(Pt(k, TC.Opp[v.Ends[0]])));   // путь уходит за край схемы
+                AddTp(k, g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(Pt(k, TC.Opp[v.Ends[0]]))), v.Ends[0], null, false);   // путь уходит за край схемы
             }
             else
             {
@@ -767,6 +839,7 @@ public class JsonLayout
                 {
                     var pts = TC.Opp[e.A] == e.B ? new[] { T(Pt(k, e.A)), T(Pt(k, e.B)) } : new[] { T(Pt(k, e.A)), T(c), T(Pt(k, e.B)) };
                     var piece = g.Piece(Pid(), Sid(t), pts);
+                    AddTp(k, piece, e.A, e.B, false);
                     // [ДОБАВЛЕНО 12.11.2026] тормозная позиция: путь — обычный кусок (соединяет соседей, занятость, маршруты),
                     // поверх — полоса замедлителя (SchemePanel.DrawBrakes); подпись — у средней клетки группы, как в редакторе
                     if (t.T == "brake") g.Brakes.Add(new BrakeGeom { PieceId = piece.Id, A = Pt(k, e.A), B = Pt(k, e.B) });
@@ -802,6 +875,25 @@ public class JsonLayout
             var ends = TC.EndsOf(e.Tile).Where(x => (e.Sig.Dir == "R") == TC.IsRight(x)).ToList();
             var p = Pt(e.Key, ends.Contains(want) ? want : ends.Count > 0 ? ends[0] : want);
             g.Sig(s, p.X, p.Y, e.Sig.Dir == "L", s.Kind == SignalKind.Neighbor ? " (сосед)" : "");
+        }
+
+        // [ДОБАВЛЕНО 20.11.2026] знаки у пути и стрелочные указатели нецентрализованных стрелок — из конструктора
+        foreach (var (sk, st) in St.Tiles)
+        {
+            var (tx, ty) = TC.Parse(sk);
+            if (st.Signs != null)
+                foreach (var sgn in st.Signs)
+                    g.Signs.Add(new TrackSignGeom
+                    {
+                        Type = sgn.Type, Pos = new PointF(X(tx) + CX / 2, Y(ty) + CY / 2), Below = sgn.Dir != "L",
+                        Text = sgn.Type == "station" ? "ГС" : sgn.Type == "block" ? "ГБ" : "",
+                    });
+            if (st.T == "switch" && st.IsManual && swByGroup.TryGetValue(TC.SwitchGroup(sk, st), out var msw))
+            {
+                var mv = TC.VariantOf(st);
+                float fx = mv.Trunk is "W" or "NW" or "SW" ? 0.8f : 0.2f, fy = mv.Minus.Contains('N') ? 0.84f : 0.16f;
+                g.SwitchInds.Add(new SwitchIndGeom { SwitchId = msw.Id, Pos = new PointF(X(tx) + CX * fx, Y(ty) + CY * fy) });
+            }
         }
 
         // номера стрелок
@@ -866,6 +958,79 @@ public class JsonLayout
 
     /// <summary>Горизонтальный кусок пути разрезается на мачте светофора (иначе маршрут не подсветится от светофора):
     /// мачта «→» — на правом краю клетки, «←» — на левом.</summary>
+    void AddTp(string key, TrackPiece p, string a, string b, bool run)
+    {
+        if (!tilePieces.TryGetValue(key, out var l)) tilePieces[key] = l = new();
+        l.Add((p, a, b, run));
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Куски рисунка, которые горят жёлтым при открытом маршруте: только участки маршрута.
+    /// Автомаршрут — по его клеткам (как нашёл редактор): прямые — куском, на стрелке — ножка и ветка нужного положения,
+    /// на изгибе / пересечении — те линии, что ведут к соседним клеткам маршрута. Свой маршрут из настройки (клеток нет) —
+    /// обход от светофора (RoutePainter), а участки, до которых обход не дошёл, — целиком (ветки стрелок — по положению).</summary>
+    List<string> RoutePieces(RailRoute r)
+    {
+        var secIds = r.Sections.Select(s => s.Id).ToHashSet();
+        // путь назначения маневрового в маршрут не входит (может быть занят), но на схеме тоже горит — видно, куда маршрут;
+        // занятый участок всё равно красный (SchemePanel.PieceColor сначала смотрит занятость)
+        if (r.Dest != null && r.ExitSection == null) secIds.Add(r.Dest.Id);
+        var need = r.Switches.ToDictionary(x => x.sw.Id, x => x.plus);
+        var res = new List<string>();
+        void Add(TrackPiece p) { if (!res.Contains(p.Id)) res.Add(p.Id); }
+        if (routeTiles.TryGetValue(r, out var tiles))
+        {
+            var set = tiles.ToHashSet();
+            for (int i = 0; i < tiles.Count; i++)
+            {
+                var k = tiles[i];
+                if (!tilePieces.TryGetValue(k, out var list)) continue;
+                bool In(string d) => d != null && TC.NeighborOf(St, k, d) is { } nb && set.Contains(nb.Key);
+                bool edge = i == 0 || i == tiles.Count - 1;
+                foreach (var (p, a, b, run) in list)
+                {
+                    if (!secIds.Contains(p.SectionId)) continue;
+                    if (run) { Add(p); continue; }
+                    if (p.SwitchId != null)
+                    {
+                        if (need.TryGetValue(p.SwitchId, out var plus) ? p.StraightBranch == plus : In(a)) Add(p);
+                        continue;
+                    }
+                    int ends = b == null ? 1 : 2, on = (In(a) ? 1 : 0) + (In(b) ? 1 : 0);
+                    if (on == ends || (on > 0 && edge) || (b == null && list.Count == 1)) Add(p);
+                }
+            }
+            if (res.Count > 0) return res;
+        }
+        foreach (var id in RoutePainter.Compute(G, r)) if (!res.Contains(id)) res.Add(id);
+        var covered = res.Select(id => G.Pieces.First(p => p.Id == id).SectionId).ToHashSet();
+        foreach (var p in G.Pieces)
+        {
+            if (!secIds.Contains(p.SectionId) || covered.Contains(p.SectionId)) continue;
+            if (p.SwitchId != null && p.StraightBranch != (need.TryGetValue(p.SwitchId, out var pl) ? pl : true)) continue;
+            Add(p);
+        }
+        return res;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 23.11.2026] Как строится маршрут — строка для журнала: стрелки с положением, участки по порядку.</summary>
+    string HowText(RailRoute r)
+    {
+        var order = new List<string>();
+        if (routeTiles.TryGetValue(r, out var tiles))
+        {
+            var ids = r.Sections.Select(s => s.Id).ToHashSet();
+            foreach (var k in tiles)
+                if (SecOfTile(k) is { } s && ids.Contains(s.Id) && !order.Contains(s.Label)) order.Add(s.Label);
+        }
+        foreach (var s in r.Sections) if (!order.Contains(s.Label)) order.Add(s.Label);
+        var parts = new List<string>();
+        if (r.Switches.Count > 0) parts.Add("стрелки " + string.Join(" ", r.Switches.Select(x => x.sw.Label + (x.plus ? "+" : "−"))));
+        if (order.Count > 0) parts.Add("участки " + string.Join(" → ", order));
+        string to = r.ExitSection != null ? "на перегон " + r.ExitSection.Label : r.Dest != null ? "на " + r.Dest.Label : null;
+        if (to != null) parts.Add(to);
+        return parts.Count > 0 ? string.Join(", ", parts) : null;
+    }
+
     bool SplitAfter(string key) => sigsOnTile.TryGetValue(key, out var l) && l.Any(s => s.Dir == Dir.Right);
     bool SplitBefore(string key) => sigsOnTile.TryGetValue(key, out var l) && l.Any(s => s.Dir == Dir.Left);
 
