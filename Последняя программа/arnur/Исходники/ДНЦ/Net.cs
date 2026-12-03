@@ -35,6 +35,10 @@ public class UiItem
 }
 
 /// <summary>[ДОБАВЛЕНО 18.11.2026] Перегон станции: Id, название, направление (Right / Left и подпись), общий ли с соседом (Wire).</summary>
+/// <summary>[ДОБАВЛЕНО 01.12.2026] Пункт меню, открытого на станции: номер в меню станции, текст, доступен, галочка,
+/// разделитель, подменю.</summary>
+public record MenuNode(int I, string T, bool En, bool Chk, bool Sep, List<MenuNode> Sub);
+
 public record LineInfo(string Id, string Title, string Dir, string Text, string Arrow, string Wire, bool Sync, bool Aux, string P);
 
 /// <summary>[ДОБАВЛЕНО 18.11.2026] Маршрут станции: № (индекс у станции), название, маневровый, схема, состояние, почему нельзя.</summary>
@@ -73,6 +77,9 @@ public class StationRt
     public bool Popup;
     /// <summary>Управление пультом станции у ДНЦ.</summary>
     public bool Control;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] На станции открыто меню (без окна-вопроса): его пункты и метка; null — меню нет.</summary>
+    public List<MenuNode> Menu;
+    public int MenuId;
     public Color Bg = Color.FromArgb(120, 165, 155);
     /// <summary>Режим интерфейса станции (Work, Classic…), как она сообщила; когда последний раз просили сменить.</summary>
     public string Mode = "";
@@ -242,6 +249,13 @@ public static class Net
     public static string ModeName(string mode) => mode switch { "Classic" => "Павлодарский", "Training" => "Учебный", _ => "Медеуский (рабочий)" };   // [ИЗМЕНЕНО 27.11.2026] + учебный
 
     public static void Input(string id, object data) { if (Get(id) is { Control: true }) Send(id, data); }
+    static List<MenuNode> MenuNodes(JsonElement a) => a.EnumerateArray().Select(x => new MenuNode(Int(x, "i"), Str(x, "t"), Bool(x, "en"), Bool(x, "chk"), Bool(x, "sep"),
+        x.TryGetProperty("sub", out var s) && s.ValueKind == JsonValueKind.Array ? MenuNodes(s) : null)).ToList();
+
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Пункт меню станции выбран (path — номера в меню и подменю) или меню закрыто (path = null).</summary>
+    public static void Menu(string id, int menuId, int[] path) =>
+        Send(id, path == null ? new { kind = "t_menu", id = menuId } : (object)new { kind = "t_menu", id = menuId, path });
+
     public static void Click(string id, string uiId, bool right) => Send(id, new { kind = "t_click", id = uiId, btn = right ? "right" : "left" });
 
     // =================================================================
@@ -313,6 +327,13 @@ public static class Net
                 st.Schemes.Add(si);
             }
         st.Popup = Bool(d, "popup");
+        // [ДОБАВЛЕНО 01.12.2026] меню станции — ДНЦ покажет его своим меню
+        if (d.TryGetProperty("menu", out var me) && me.ValueKind == JsonValueKind.Object && me.TryGetProperty("items", out var mi) && mi.ValueKind == JsonValueKind.Array)
+        {
+            st.MenuId = Int(me, "id");
+            st.Menu = MenuNodes(mi);
+        }
+        else st.Menu = null;
         // режим у станции другой (поменяли на станции или она только подключилась) — ставим режим ДНЦ, не чаще раза в 3 с
         st.Mode = Str(d, "mode");
         st.TrainsOn = d.TryGetProperty("trains", out var tr) && tr.ValueKind == JsonValueKind.Array

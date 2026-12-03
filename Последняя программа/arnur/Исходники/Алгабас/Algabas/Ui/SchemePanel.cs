@@ -983,9 +983,11 @@ class RailSchemePanel : Panel
         Color tc = Color.White;
         if (selected != null && selected != s)
             tc = targetSigs.Contains(s) ? (Blink ? TargetColor : Color.White) : Dimmed;   // [23.11.2026] мигает зелёным (было светло-жёлтым)
-        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark) tc = Dimmed;
+        // [ИЗМЕНЕНО 03.12.2026] погашенный проходной — тусклый, но не когда он конец набираемого маршрута: тогда мигает, как все
+        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark && !(selected != null && targetSigs.Contains(s))) tc = Dimmed;
         using var tb = new SolidBrush(tc);
         var font = SigFont(s);
+        if (selected != null && s.Kind == SignalKind.Automatic && targetSigs.Contains(s)) font = fSig;   // [ДОБАВЛЕНО 03.12.2026] конец маршрута — как у выходных
         if (sigAt.TryGetValue(sg.SignalId, out var lp)) (cx, ly) = (lp.X, lp.Y);   // [23.11.2026] место, свободное от путей
         g.DrawString(s.Label + sg.Suffix, font, tb, cx, ly, center);
     }

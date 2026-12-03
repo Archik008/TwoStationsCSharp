@@ -54,6 +54,8 @@ static class Program
         }
         int hi = Array.IndexOf(args, "--hover");   // [27.11.2026] служебное: --hover x y — «мышь» в точке схемы на снимке
         if (hi > 0 && args.Length > hi + 2) YardForm.ShotHover = new PointF(float.Parse(args[hi + 1]), float.Parse(args[hi + 2]));
+        int ci = Array.IndexOf(args, "--click");   // [30.11.2026] служебное: --click x y — щелчок в точке схемы перед снимком
+        if (ci > 0 && args.Length > ci + 2) { YardForm.ShotHover = new PointF(float.Parse(args[ci + 1]), float.Parse(args[ci + 2])); YardForm.ShotClick = true; }
         int ti = Array.IndexOf(args, "--task");
         if (ti > 0 && args.Length > ti + 1) YardForm.StartupTask = Yard.YardTask.All.FirstOrDefault(t => t.Id == args[ti + 1]);
         int mi = Array.IndexOf(args, "--mode");

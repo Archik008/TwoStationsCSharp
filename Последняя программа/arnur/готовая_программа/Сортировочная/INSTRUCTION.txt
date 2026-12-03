@@ -142,6 +142,7 @@ CONTENTS
   SIDE VIEW (under the diagram) — the hump profile (height exaggerated): you see the train approach the crest,
     the cuts pass it and roll; above every cut — «number → track · speed km/h»
     (a red label — the cut has no route or is going to the wrong track).
+    [30.11.2026] Above every retarder — its buttons «Release», «Light», «Strong» (section 8).
   LOG (bottom left) — everything that happens; red lines are violations and refusals («Not possible: …»).
 
 
@@ -209,6 +210,12 @@ CONTENTS
     «Light»   — light braking;
     «Strong»  — strong braking.
   A pressed button stays on until you press another one.
+  [ADDED 30.11.2026] THE SAME — RIGHT IN THE SIDE VIEW: above every retarder of the hump profile — a row
+    «1ТП · Release · Light · Strong» (2ТП has two rows: 2ТП-А and 2ТП-Б — they stand at one place of the hump).
+    The pressed step is highlighted. A click on the retarder band itself — brake harder in a circle: Release →
+    Light → Strong → Release again (for 2ТП — the one a cut is approaching; if there is no cut — both at once).
+    A yellow retarder name — a cut is approaching it. With the ARS tick the buttons are dim: the retarders brake
+    by themselves.
   The display to the right of the buttons: «cut 5: 16.4 km/h, needed at most 12.0» — the cut on the retarder and
   the speed it must be braked to (then it reaches the wagons on its track and couples softly).
   HINT: the button that has to be pressed now flashes with a YELLOW FRAME, and the display says «press «Strong»».

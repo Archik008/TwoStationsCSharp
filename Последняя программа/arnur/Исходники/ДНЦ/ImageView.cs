@@ -40,6 +40,9 @@ public class ImageView : Control
     /// (не вписывается с полями). Остальное — цветом фона самой схемы, чтобы соседние схемы сливались в одну полосу.
     /// PlaceTop &lt; 0 — как раньше (вписать по центру).</summary>
     public int PlaceTop = -1, PlaceHeight;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Во сколько раз можно увеличить картинку при вписывании (1 — не больше настоящего
+    /// размера: снимок окна станции на двух мониторах иначе растягивался и становился пиксельным).</summary>
+    public float MaxScale = float.MaxValue;
     Color fill;
 
     public void SetImage(Image img)
@@ -61,7 +64,7 @@ public class ImageView : Control
     {
         if (image == null) return RectangleF.Empty;
         if (PlaceTop >= 0) return new RectangleF(0, PlaceTop, Width, PlaceHeight > 0 ? PlaceHeight : image.Height);
-        float k = Math.Min(Width / (float)image.Width, Height / (float)image.Height);
+        float k = Math.Min(MaxScale, Math.Min(Width / (float)image.Width, Height / (float)image.Height));
         float w = image.Width * k, h = image.Height * k;
         return new RectangleF((Width - w) / 2, (Height - h) / 2, w, h);
     }

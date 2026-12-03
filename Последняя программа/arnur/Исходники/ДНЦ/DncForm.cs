@@ -30,7 +30,7 @@ public class DncForm : Form
     readonly ListBox lstLog = new() { Dock = DockStyle.Fill, IntegralHeight = false, Font = new Font("Consolas", 8.5f), HorizontalScrollbar = true };
 
     readonly Panel main = new() { Dock = DockStyle.Fill, BackColor = Color.FromArgb(40, 44, 52) };
-    readonly FlowLayoutPanel strip = new()
+    readonly SteadyFlowPanel strip = new()   // [ИЗМЕНЕНО 01.12.2026] было FlowLayoutPanel: при щелчке по схеме лента сама прокручивалась
     {
         Dock = DockStyle.Fill, AutoScroll = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight,
         BackColor = Color.FromArgb(40, 44, 52), Padding = new Padding(4, 4, 4, 0), AllowDrop = true
@@ -740,4 +740,13 @@ public class DncForm : Form
         DispatchLink.Stop(true);
         base.OnFormClosed(e);
     }
+}
+
+/// <summary>[ДОБАВЛЕНО 01.12.2026] Лента схем, которая сама не прокручивается.</summary>
+/// <remarks>Обычная FlowLayoutPanel с AutoScroll при каждом получении фокуса (щелчок по схеме — у схемы фокус)
+/// прокручивает себя к этой плитке: широкая плитка станции уезжала началом к краю окна, станция «прыгала».
+/// Здесь лента остаётся там, куда её прокрутили (колесом, полосой, ScrollTo).</remarks>
+public class SteadyFlowPanel : FlowLayoutPanel
+{
+    protected override Point ScrollToControl(Control activeControl) => AutoScrollPosition;
 }
