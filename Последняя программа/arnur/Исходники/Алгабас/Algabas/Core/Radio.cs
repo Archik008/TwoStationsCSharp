@@ -122,7 +122,7 @@ public static class Radio
     static string Blocked(VirtualTrain t, TrackSection next) =>
         next.Window && !WorkTrain(t) ? $"стоит на {t.Head?.Label}: впереди «окно» на {next.Label} (путь закрыт для работ)" : null;
 
-    public static bool IsExit(RailSignal s) => il.Routes.Any(r => r.Start == s && r.ExitSection != null);
+    public static bool IsExit(RailSignal s) => il.Routes.Any(r => r.Start == s && r.ExitSection != null && r.ExitSection != s.Approach);   // [ИЗМЕНЕНО 03.12.2026] входной с маршрутом «назад» на перегон — не выходной
 
     static bool Permit(VirtualTrain t, TrackStep step)
     {

@@ -48,6 +48,7 @@ public sealed class YardForm : Form
     public static string HintsFile;
     /// <summary>[27.11.2026] Служебное: точка схемы под «мышью» на снимке.</summary>
     public static PointF? ShotHover;
+    public static bool ShotClick;
     /// <summary>Подсказки: «Что делать сейчас», рамки на кнопках, всплывающие подсказки кнопок, надписи на схеме.</summary>
     static bool hintsOn = true;
     static bool LoadHints() { try { return HintsFile == null || !File.Exists(HintsFile) || File.ReadAllText(HintsFile).Trim() != "off"; } catch { return true; } }
@@ -1226,7 +1227,13 @@ public sealed class YardForm : Form
             if (p != null && p.Cuts.Count > 0 && p.Cuts.All(c => c.Forbidden) && !p.Escort && p.Cuts[0].Head > -25)
             { sim.SetAspect(Aspect.Red); if (p.V == 0) { sim.StartEscort(); sim.SetAspect(Aspect.Yellow); } }
         }
-        if (ShotHover is PointF hp) view.HoverAt(hp);   // [27.11.2026] служебное: --hover x y
+        if (ShotHover is PointF hp)   // [27.11.2026] служебное: --hover x y
+        {
+            // [30.11.2026] сначала один раз нарисовать: кнопки замедлителей и башмаков на виде сбоку знают своё место после рисования
+            using (var pre = new Bitmap(Math.Max(1, view.Width), Math.Max(1, view.Height))) view.DrawToBitmap(pre, new Rectangle(0, 0, pre.Width, pre.Height));
+            if (ShotClick) view.ClickAt(hp);   // [30.11.2026] --click x y — ещё и щёлкнуть
+            view.HoverAt(hp);
+        }
         RefreshPanel();
         Application.DoEvents();
         LangUi.Apply(this, true);

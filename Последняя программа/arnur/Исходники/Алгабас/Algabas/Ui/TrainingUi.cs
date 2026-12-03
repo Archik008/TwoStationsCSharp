@@ -284,6 +284,7 @@ static class TrainingInput
         Training.RenderScheme = RenderScheme;
         Driver.Locate = LocateSection;         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] «Машинист»: лента едет за локомотивом
         Training.ClickUi = ClickUi;
+        Training.MenuUi = MenuUi;   // [ДОБАВЛЕНО 01.12.2026] меню станции — у ДНЦ своим меню
         Training.AdminCommand = AdminCommand;
         Training.TakeOver = () =>
         {
@@ -425,6 +426,7 @@ static class TrainingInput
         return new Dictionary<string, object>
         {
             ["schemes"] = schemes, ["popup"] = HasPopup(), ["bg"] = main.BackColor.ToArgb(), ["ui"] = items,
+            ["menu"] = MenuInfo(),   // [ДОБАВЛЕНО 01.12.2026] открытое меню — ДНЦ покажет его у себя, без снимка окна
             ["mode"] = UiSettings.Mode.ToString(),   // режим интерфейса — ДНЦ держит его одинаковым у всех станций
             ["manual"] = StationApp.Core.Driver.Manual,   // [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами — тоже задаёт ДНЦ
             ["sel"] = SelInfo(), ["lines"] = LinesInfo(), ["routes"] = wantRoutes ? RoutesInfo() : null,
@@ -612,7 +614,8 @@ static class TrainingInput
                         var ln = StationApp.Model.ModelHost.Dispatch?.SharedLines.FirstOrDefault(x => x.wire == S("wire")).line;
                         if (ln == null) return Res(false, "у станции нет такого перегона");
                         var c = IL.Routes.Select((r, ri) => (r, ri))
-                            .Where(y => !y.r.Shunting && y.r.Start?.Approach != null && ln.Sections.Contains(y.r.Start.Approach) && y.r.Dest != null).ToList();
+                            .Where(y => !y.r.Shunting && y.r.Start?.Approach != null && ln.Sections.Contains(y.r.Start.Approach) && y.r.Dest != null &&
+                                        !ln.Sections.Contains(y.r.ExitSection)).ToList();   // [ИЗМЕНЕНО 03.12.2026] кроме «назад» на тот же перегон
                         var already = c.FirstOrDefault(y => y.r.Active);
                         if (already.r != null) return Res(true, "приём уже задан", new { i = already.ri, name = already.r.Name });
                         string last = "";
@@ -647,7 +650,8 @@ static class TrainingInput
                 if (ln == null || pane == null) return Res(false, "у станции нет такого перегона или схемы");
                 var hitObj = pane.SchemeControl.HitDesign((float)D("dx"), (float)D("dy"));
                 if (hitObj == null) return Res(false, "в этом месте схемы нет пути или светофора");
-                var c = IL.Routes.Where(r => !r.Shunting && r.Start?.Approach != null && ln.Sections.Contains(r.Start.Approach)).ToList();
+                var c = IL.Routes.Where(r => !r.Shunting && r.Start?.Approach != null && ln.Sections.Contains(r.Start.Approach) &&
+                                             !ln.Sections.Contains(r.ExitSection)).ToList();
                 var r = c.FirstOrDefault(r => Equals(r.Dest, hitObj) || Equals(r.End, hitObj))
                      ?? c.FirstOrDefault(r => hitObj is TrackSection s && (r.Sections.Contains(s) || r.ExitSection == s));
                 string what = hitObj is RailSignal sg ? sg.Label : ((TrackSection)hitObj).Label;
@@ -776,6 +780,90 @@ static class TrainingInput
     }
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int max);
+
+    // =================================================================
+    //  [ДОБАВЛЕНО 01.12.2026] МЕНЮ СТАНЦИИ — У ДНЦ
+    //  ДНЦ щёлкнул правой кнопкой по поезду / светофору / участку — на станции открылось меню. Раньше ДНЦ видел
+    //  его только снимком всего окна станции (лента пропадала, на двух мониторах — крупно и пиксельно).
+    //  Теперь пункты меню уходят в s_info, ДНЦ показывает такое же меню у себя, выбранный пункт нажимается здесь.
+    // =================================================================
+
+    /// <summary>Открытое меню станции (верхнее, не подменю).</summary>
+    static ContextMenuStrip OpenMenu()
+    {
+        foreach (var h in OwnWindows())
+            if (Control.FromHandle(h) is ContextMenuStrip cms && cms.Visible) return cms;
+        return null;
+    }
+
+    /// <summary>Открыто окно-вопрос (MessageBox, диалог) — тогда ДНЦ нужен снимок окна, а не меню.</summary>
+    static bool HasModal()
+    {
+        foreach (var h in OwnWindows())
+        {
+            if (h == main.Handle) continue;
+            var c = Control.FromHandle(h);
+            if (c is Form f) { if (f.Modal) return true; continue; }
+            if (c == null)
+            {
+                var sb = new System.Text.StringBuilder(64);
+                GetClassName(h, sb, sb.Capacity);
+                if (sb.ToString() == "#32770") return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Последнее меню, о котором узнал ДНЦ: оно могло уже закрыться само (щелчок мимо, окно станции
+    /// неактивно), а ДНЦ выбрал в нём пункт — пункт всё равно нажимаем.</summary>
+    static ContextMenuStrip lastMenu;
+
+    static object MenuInfo()
+    {
+        if (HasModal() || OpenMenu() is not ContextMenuStrip cms) return null;
+        lastMenu = cms;
+        return new { id = System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(cms), items = MenuItems(cms.Items) };
+    }
+
+    static List<object> MenuItems(ToolStripItemCollection items)
+    {
+        var list = new List<object>();
+        for (int i = 0; i < items.Count; i++)
+        {
+            var it = items[i];
+            if (!it.Available) continue;
+            if (it is ToolStripSeparator) { list.Add(new { i, sep = true }); continue; }
+            var mi = it as ToolStripMenuItem;
+            list.Add(new { i, t = it.Text, en = it.Enabled, chk = mi?.Checked ?? false,
+                           sub = mi != null && mi.DropDownItems.Count > 0 ? MenuItems(mi.DropDownItems) : null });
+        }
+        return list;
+    }
+
+    /// <summary>t_menu: path — номера пунктов (в меню и подменю), нажать этот пункт; нет path — закрыть меню.
+    /// id — какое меню видел ДНЦ: если на станции уже другое меню, ничего не делаем.</summary>
+    static void MenuUi(JsonElement d)
+    {
+        int id = d.TryGetProperty("id", out var ie) && ie.TryGetInt32(out int iv) ? iv : 0;
+        static int Id(ContextMenuStrip m) => System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(m);
+        var cms = OpenMenu();
+        if (cms == null || (id != 0 && Id(cms) != id)) cms = lastMenu is { IsDisposed: false } lm && Id(lm) == id ? lm : null;
+        if (cms == null) return;
+        ToolStripItem pick = null;
+        if (d.TryGetProperty("path", out var pe) && pe.ValueKind == JsonValueKind.Array)
+        {
+            ToolStripItemCollection items = cms.Items;
+            foreach (var e in pe.EnumerateArray())
+            {
+                if (items == null || !e.TryGetInt32(out int i) || i < 0 || i >= items.Count) { pick = null; break; }
+                pick = items[i];
+                items = (pick as ToolStripMenuItem)?.DropDownItems;
+            }
+        }
+        cms.Close(pick != null ? ToolStripDropDownCloseReason.ItemClicked : ToolStripDropDownCloseReason.CloseCalled);
+        // пункт может открыть окно-вопрос — нажимаем уже после разбора сообщения
+        if (pick is { Enabled: true }) main.BeginInvoke(new Action(pick.PerformClick));
+    }
 
     /// <summary>Невидимые копии схем — рисуют схему заново в размере, который просит ДНЦ (чётко при любом масштабе).</summary>
     static readonly Dictionary<string, RailSchemePanel> shadows = new();

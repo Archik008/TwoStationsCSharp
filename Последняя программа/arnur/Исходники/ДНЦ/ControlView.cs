@@ -10,8 +10,11 @@ namespace DncApp;
 //   • СКВОЗНОЙ МАРШРУТ: светофор отправления на одной станции, путь приёма на другой — ДНЦ сам меняет направление
 //     общего перегона (если надо; согласие соседа даёт сам), задаёт маршрут отправления и маршрут приёма;
 //   • снизу — копия пульта и панель «Маршруты и перегоны» той схемы, по которой кликнули последней;
-//   • на станции открылось окно-вопрос или меню (или нажато «Показать всё окно станции») — вместо ленты снимок
-//     всего окна этой станции, чтобы на вопрос можно было ответить.
+//   • на станции открылось окно-вопрос (или нажато «Показать всё окно станции») — вместо ленты снимок
+//     всего окна этой станции, чтобы на вопрос можно было ответить; снимок не растягивается больше настоящего размера;
+//   • [01.12.2026] на станции открылось меню (правая кнопка по поезду, светофору, участку) — ДНЦ показывает такое же
+//     меню у себя, там, где щёлкнули; лента остаётся на месте (раньше и для меню был снимок: схема уезжала в центр,
+//     менялся масштаб, на двух мониторах — пиксельно).
 //  Пока открыт этот вид — управление пультами станций у ДНЦ (t_take), дежурные на станциях не нажимают.
 // =====================================================================
 
@@ -37,7 +40,13 @@ public class ControlView : Panel
     /// <summary>Лента станций из главного окна — пока открыт этот вид, она живёт здесь.</summary>
     readonly Control ribbon;
     /// <summary>Снимок всего окна станции — когда там окно-вопрос / меню или выбрано «всё окно».</summary>
-    readonly ImageView shot = new() { Dock = DockStyle.Fill, Visible = false, Placeholder = "Ожидание снимка окна станции…" };
+    readonly ImageView shot = new() { Dock = DockStyle.Fill, Visible = false, Placeholder = "Ожидание снимка окна станции…", MaxScale = 1f };
+    // [ДОБАВЛЕНО 01.12.2026] меню станции у ДНЦ
+    ContextMenuStrip stMenu;
+    string stMenuStation;
+    int stMenuId, closedMenuId;
+    Point menuAt;
+    string menuAtStation;
     readonly System.Windows.Forms.Timer timer = new() { Interval = 100 };
     readonly string tagBase = "ctl" + Guid.NewGuid().ToString("N")[..6];
     int seq;
@@ -137,7 +146,7 @@ public class ControlView : Panel
     StationRt Shown => Net.Get(StationId);
 
     /// <summary>Станция, у которой открыто окно-вопрос / меню (сначала та, чьи кнопки снизу).</summary>
-    string PopupStation => Shown is { Popup: true } ? StationId : Stations.FirstOrDefault(id => Net.Get(id) is { Popup: true });
+    string PopupStation => Shown is { Popup: true, Menu: null } ? StationId : Stations.FirstOrDefault(id => Net.Get(id) is { Popup: true, Menu: null });
 
     bool ShowShot => wholeWindow || PopupStation != null;
 
@@ -180,7 +189,49 @@ public class ControlView : Panel
             }
         }
         else routes.RefreshData();   // перегоны соседей тоже показаны
+        CheckMenu(id);
         RefreshState();
+    }
+
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] Меню станции: открылось — показать такое же у себя; на станции закрылось — закрыть своё.</summary>
+    void CheckMenu(string id)
+    {
+        var st = Net.Get(id);
+        bool has = st is { Online: true, Menu: not null };
+        if (stMenu != null && stMenuStation == id && (!has || st.MenuId != stMenuId))
+        {
+            var old = stMenu;
+            stMenu = null;
+            old.Close();   // на станции меню закрылось (или там уже другое)
+        }
+        if (!has || stMenu != null || st.MenuId == closedMenuId) return;
+
+        var m = new ContextMenuStrip { Font = new Font("Segoe UI", 10f) };
+        int menuId = st.MenuId;
+        bool chosen = false;
+        void Fill(ToolStripItemCollection to, List<MenuNode> from, int[] path)
+        {
+            foreach (var n in from)
+            {
+                if (n.Sep) { to.Add(new ToolStripSeparator()); continue; }
+                var p = path.Append(n.I).ToArray();
+                var it = new ToolStripMenuItem(StationApp.Core.L.T(n.T)) { Enabled = n.En, Checked = n.Chk };
+                if (n.Sub is { Count: > 0 }) Fill(it.DropDownItems, n.Sub, p);
+                else it.Click += (_, _) => { chosen = true; Net.Menu(id, menuId, p); };
+                to.Add(it);
+            }
+        }
+        Fill(m.Items, st.Menu, Array.Empty<int>());
+        m.Closed += (_, _) =>
+        {
+            closedMenuId = menuId;   // пока станция не сообщит, что меню закрыто, это же меню снова не открывать
+            if (stMenu == m) { stMenu = null; if (!chosen) Net.Menu(id, menuId, null); }
+            BeginInvoke(new Action(m.Dispose));
+        };
+        stMenu = m;
+        stMenuStation = id;
+        stMenuId = menuId;
+        m.Show(menuAtStation == id && menuAt != Point.Empty ? menuAt : Cursor.Position);
     }
 
     void Loop()
@@ -220,6 +271,15 @@ public class ControlView : Panel
     {
         if (!Stations.Contains(t.StationId)) return true;
         if (act == "down") SetActive(t.StationId, t.SchemeName);
+        if (btn == "right" && act == "up")
+        {
+            // [01.12.2026] на станции сейчас откроется меню — спросить сразу (после того как щелчок уйдёт станции),
+            // а не ждать очередного опроса; показать меню там, где щёлкнули
+            menuAt = Cursor.Position;
+            menuAtStation = t.StationId;
+            string sid = t.StationId;
+            BeginInvoke(new Action(() => Net.RequestInfo(sid, sid == StationId, sid == StationId)));
+        }
         if (btn != "left" || act is not ("down" or "up")) return false;
         if (act == "up" && swallowUp) { swallowUp = false; return true; }
         // на другой станции под управлением начат набор маршрута — этот клик = путь приёма сквозного маршрута

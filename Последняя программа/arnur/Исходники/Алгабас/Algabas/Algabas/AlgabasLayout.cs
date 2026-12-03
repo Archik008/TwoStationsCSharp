@@ -44,6 +44,9 @@ public class AlgabasLayout
     // ---- светофоры ----
     public RailSignal CH, M2, H1, H2, H3, H4, M1, M6, M8, M10, OP1, OP2, HA_POST;
 
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] «Ч → перегон на пост»: отправить на перегон того, кто уже стоит на Ч-М2 (за входным Ч).</summary>
+    public RailRoute ChOut;
+
     public AlgabasLayout(Interlocking il)
     {
         IL = il;
@@ -74,6 +77,14 @@ public class AlgabasLayout
         foreach (var r in View.Routes.Where(r => !r.Shunting)) Line.DependentRoutes.Add(r);
         BuildGeometry();
         foreach (var r in View.Routes) r.Pieces = RoutePainter.Compute(G, r);
+        // [ДОБАВЛЕНО 03.12.2026] у «Ч → перегон» своих участков нет — подсвечиваем Ч-М2, откуда уходит состав
+        ChOut.Pieces = new List<string> { "CHM2" };
+        // маневровый локомотив, ушедший на перегон, дальше едет поездным: по проходным и на путевой пост
+        IL.TrainPassed += r =>
+        {
+            if (r != ChOut || Trains == null) return;
+            foreach (var t in Trains.Trains.Where(t => t.Shunting && t.Head == B12 && t.Dir == Dir.Left).ToList()) Trains.SetShunting(t, false);
+        };
 
         View.InviteSignals.Add(CH);
         View.SpawnButtons.Add(("Поезд от поста", () =>
@@ -228,6 +239,17 @@ public class AlgabasLayout
     string NeedLeft() => Line.Current == Dir.Left ? null
         : "направление перегона «→» (к Алгабасу) — для отправления на пост сначала смените направление";
 
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Условия маршрута «Ч → перегон на пост»: направление «←», состав на Ч-М2, нет манёвров от М2.</summary>
+    string ChOutPre()
+    {
+        if (NeedLeft() is { } dir) return dir;
+        if (!CH_M2.Occupied) return "на участке Ч-М2 никого нет — этот маршрут только для локомотива или поезда, который уже стоит за входным Ч";
+        if (CH_M2.LockedBy is { } by) return $"участок Ч-М2 замкнут в маршруте {by.Name}";
+        return IL.ActiveRoutes.FirstOrDefault(r => r.Start == M2) is { } m ? $"враждебный маршрут: от М2 задан маршрут {m.Name}" : null;
+    }
+
+    string NoChOut() => ChOut.Active ? $"враждебный маршрут: с участка Ч-М2 задан маршрут {ChOut.Name}" : null;
+
     void BuildRoutes()
     {
         // ======== ПОЕЗДНЫЕ ========
@@ -244,12 +266,19 @@ public class AlgabasLayout
         Route(false, H3, OP1, B12, "Н3 → перегон на пост (1)", new[] { SP24, CH_M2 }, new[] { M(SW2) }, div: true, exit: B12, pre: NeedLeft);
         Route(false, H4, OP1, B12, "Н4 → перегон на пост (1)", new[] { SP8, SP6, SP24, CH_M2 }, new[] { M(SW8), M(SW46), P(SW2) }, div: true, exit: B12, pre: NeedLeft);
 
+        // --- [ДОБАВЛЕНО 03.12.2026] с участка Ч-М2 дальше на перегон: локомотив заехал за Ч (например, манёврами Н2 → М2).
+        // Ч-М2 занят самим составом, поэтому в участках маршрута его нет. Огонь Ч смотрит на перегон, для отправления он
+        // не нужен и остаётся красным. div — чтобы маршрут не попал в автодействие приёма с главного пути.
+        ChOut = Route(false, CH, OP1, B12, "Ч → перегон на пост (1)", Array.Empty<TrackSection>(), Array.Empty<(RailSwitch, bool)>(),
+                      div: true, exit: B12, pre: ChOutPre);
+        ChOut.FixedAspects = new() { [CH] = Aspect.Red };
+
         // ======== МАНЕВРОВЫЕ ========
         // --- движение → ---
-        Route(true, M2, H1, P1, "М2 → путь 1", new[] { SP24 }, new[] { P(SW2), P(SW46) });
-        Route(true, M2, H2, P2, "М2 → путь 2", new[] { SP24, SP6, SP8 }, new[] { P(SW2), M(SW46), P(SW8) });
-        Route(true, M2, H3, P3, "М2 → путь 3", new[] { SP24 }, new[] { M(SW2) });
-        Route(true, M2, H4, P4, "М2 → путь 4", new[] { SP24, SP6, SP8 }, new[] { P(SW2), M(SW46), M(SW8) });
+        Route(true, M2, H1, P1, "М2 → путь 1", new[] { SP24 }, new[] { P(SW2), P(SW46) }, pre: NoChOut);
+        Route(true, M2, H2, P2, "М2 → путь 2", new[] { SP24, SP6, SP8 }, new[] { P(SW2), M(SW46), P(SW8) }, pre: NoChOut);
+        Route(true, M2, H3, P3, "М2 → путь 3", new[] { SP24 }, new[] { M(SW2) }, pre: NoChOut);
+        Route(true, M2, H4, P4, "М2 → путь 4", new[] { SP24, SP6, SP8 }, new[] { P(SW2), M(SW46), M(SW8) }, pre: NoChOut);
         Route(true, M6, H2, P2, "М6 → путь 2", new[] { SP6, SP8 }, new[] { P(SW46), P(SW8) });
         Route(true, M6, H4, P4, "М6 → путь 4", new[] { SP6, SP8 }, new[] { P(SW46), M(SW8) });
         Route(true, M8, M1, VT, "М8 → вытяжка", new[] { SP1 }, new[] { P(SW1) });
@@ -312,7 +341,8 @@ public class AlgabasLayout
             if (s == M6T) return Buffer();
             if (s == SP24) return To(CH_M2);
             // за Ч — перегон: туда только поездом по маршруту отправления (манёвры за границу станции не выходят)
-            if (s == CH_M2) return CH_M2.LockedBy is { Shunting: false } ? To(B12) : null;
+            // [ИЗМЕНЕНО 03.12.2026] или по маршруту «Ч → перегон на пост», если состав уже стоял на Ч-М2
+            if (s == CH_M2) return CH_M2.LockedBy is { Shunting: false } || (ChOut.SignalWasOpen && IL.CanOpen(ChOut)) ? To(B12) : null;
             if (s == B12) return To(NAU, OP1);
             if (s == NAU) return new TrackStep { Exit = true, ExitName = "путевой пост", Signal = HA_POST, Dir = d };
             return null;

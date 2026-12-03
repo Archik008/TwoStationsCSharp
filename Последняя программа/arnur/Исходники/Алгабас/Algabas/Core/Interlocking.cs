@@ -446,7 +446,8 @@ public partial class Interlocking   // [ИЗМЕНЕНО 21.10.2026] втора�
 
         // пригласительный открывают, когда стрелки уже стоят по маршруту и есть контроль
         // [ИЗМЕНЕНО 21.10.2026, этап 6] стрелка без контроля, но запертая на закладку / скобу, годится (курбель, выключение)
-        RailRoute path = Routes.FirstOrDefault(r => r.Start == sig &&
+        // [ИЗМЕНЕНО 03.12.2026] кроме маршрута «назад» на свой же перегон (Ч → перегон): пригласительный — только для приёма
+        RailRoute path = Routes.FirstOrDefault(r => r.Start == sig && (r.ExitSection == null || r.ExitSection != sig.Approach) &&
             r.Switches.All(x => x.sw.ShownPlus == x.plus && (x.sw.Controlled || x.sw.Clamp.Length > 0)) &&
             r.Sections.All(s => s.LockedBy == null || s.LockedBy == r));
         if (path == null)

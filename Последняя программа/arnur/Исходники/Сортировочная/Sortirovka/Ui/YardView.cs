@@ -33,6 +33,11 @@ public sealed class YardView : Control
     public bool Hints = true;
     /// <summary>[27.11.2026] Тормозные башмаки на виде сбоку: где кнопка пути k.</summary>
     readonly RectangleF[] shoeRects = new RectangleF[Lay.Tracks + 1];
+    /// <summary>[ДОБАВЛЕНО 30.11.2026] Замедлители на виде сбоку: полосы (по месту на горке) и кнопки ступеней.</summary>
+    readonly List<(RectangleF R, int[] Idx)> retBands = new();
+    readonly List<(RectangleF R, int Ret, int Level)> retButtons = new();
+    static readonly int[] RetLevels = { 0, 2, 4 };
+    static readonly string[] RetLevelNames = { "Отпустить", "Слабо", "Сильно" };
 
     static readonly Color Bg = Color.FromArgb(27, 31, 36), Free = Color.FromArgb(126, 134, 145), Busy = Color.FromArgb(229, 72, 59),
         Dim = Color.FromArgb(58, 64, 72), Txt = Color.FromArgb(200, 205, 211), TxtDim = Color.FromArgb(130, 137, 146),
@@ -665,7 +670,92 @@ public sealed class YardView : Control
         if (Sim.Loco == HumpLocoState.AtHorb) SideLoco(g, Rolling.TEM18, Sim.LocoS);
         foreach (var c in Sim.Cuts) if (c.Active && c.Tail < Lay.ProfileTo + 5) SideCut(g, c, true);
         g.Clip = clip;
+        DrawRetRack(g);
         if (Sim.Strict) DrawShoeRack(g);
+    }
+
+    static Color StepCol(int step) => step == 0 ? Color.FromArgb(90, 98, 110) : Color.FromArgb(255, 200 - step * 30, 40);
+
+    /// <summary>[ДОБАВЛЕНО 30.11.2026] Управление замедлителями прямо на виде сбоку: над каждой тормозной позицией —
+    /// строка «имя · Отпустить · Слабо · Сильно» (2ТП-А и 2ТП-Б на одном месте горки — две строки), а щелчок
+    /// по самой полосе замедлителя — ступень сильнее (Отпустить → Слабо → Сильно → Отпустить).
+    /// То же, что кнопки «Шаг 3» справа; при включённой АРС — только видно, щелчок даёт отказ.</summary>
+    void DrawRetRack(Graphics g)
+    {
+        retBands.Clear();
+        retButtons.Clear();
+        var R = Lay.Profile;
+        const float nameW = 44, btnW = 66, rowH = 24, pad = 4;
+        float boxW = nameW + 3 * btnW + pad * 2;
+        RectangleF prev = RectangleF.Empty;
+        var groups = Enumerable.Range(0, Sim.Retarders.Length)
+            .GroupBy(i => (Math.Round(Sim.Retarders[i].S0 / 10), Math.Round(Sim.Retarders[i].S1 / 10)))
+            .OrderBy(gr => Sim.Retarders[gr.First()].S0);
+        foreach (var grp in groups)
+        {
+            var idx = grp.ToArray();
+            var r0 = Sim.Retarders[idx[0]];
+            if (r0.S1 < Lay.ProfileFrom || r0.S0 > Lay.ProfileTo) continue;
+            float x0 = Lay.ProfX(r0.S0), x1 = Lay.ProfX(r0.S1);
+            float yTop = Math.Min(Lay.ProfY(r0.S0), Lay.ProfY(r0.S1));
+            retBands.Add((new RectangleF(x0 - 4, yTop - 6, x1 - x0 + 8, Math.Abs(Lay.ProfY(r0.S1) - Lay.ProfY(r0.S0)) + 16), idx));
+            if (hover == "тп-полоса " + (retBands.Count - 1))
+                using (var hp = new Pen(Color.White, 1) { DashStyle = DashStyle.Dot })
+                    g.DrawRectangle(hp, x0 - 4, yTop - 6, x1 - x0 + 8, Math.Abs(Lay.ProfY(r0.S1) - Lay.ProfY(r0.S0)) + 16);
+
+            // коробка кнопок — над началом полосы, не на рельсах и не на соседней коробке
+            float boxH = idx.Length * rowH + pad * 2;
+            float bx = Math.Clamp(x0, R.X + 6, R.Right - 6 - boxW);
+            float by = Math.Max(R.Y + 20, yTop - 34 - boxH);
+            var box = new RectangleF(bx, by, boxW, boxH);
+            if (!prev.IsEmpty && box.IntersectsWith(prev)) { box.X = prev.Right + 8; if (box.Right > R.Right - 6) { box.X = bx; box.Y = prev.Y - boxH - 6; } }
+            prev = box;
+            using (var bg = new SolidBrush(Color.FromArgb(205, 22, 26, 31))) g.FillRectangle(bg, box);
+            using (var bp = new Pen(Color.FromArgb(90, 255, 190, 60))) g.DrawRectangle(bp, box.X, box.Y, box.Width, box.Height);
+            // поводок от коробки к замедлителю
+            using (var lp = new Pen(Color.FromArgb(90, 255, 190, 60)) { DashStyle = DashStyle.Dot })
+                g.DrawLine(lp, (x0 + x1) / 2, box.Bottom, (x0 + x1) / 2, yTop - 2);
+            for (int j = 0; j < idx.Length; j++)
+            {
+                var rt = Sim.Retarders[idx[j]];
+                float y = box.Y + pad + j * rowH;
+                Label(g, rt.Name, F12, rt.Cut != null ? Color.Gold : Txt, box.X + pad + 2, y + 4);
+                for (int s = 0; s < 3; s++)
+                {
+                    var br = new RectangleF(box.X + pad + nameW + s * btnW, y + 1, btnW - 4, rowH - 2);
+                    retButtons.Add((br, idx[j], s));
+                    bool on = s == (rt.Step == 0 ? 0 : rt.Step <= 2 ? 1 : 2);   // ступени 1, 3 (АРС) — ближайшая кнопка
+                    bool hot = hover == $"тп-кнопка {idx[j]} {s}";
+                    var fill = on ? StepCol(RetLevels[s]) : hot ? Color.FromArgb(70, 80, 96) : Color.FromArgb(40, 46, 54);
+                    if (Sim.Ars && !on) fill = Color.FromArgb(32, 36, 42);
+                    using (var b = new SolidBrush(fill)) g.FillRectangle(b, br);
+                    using (var p = new Pen(hot ? Color.White : Color.FromArgb(80, 90, 104))) g.DrawRectangle(p, br.X, br.Y, br.Width, br.Height);
+                    Label(g, RetLevelNames[s], F12, on ? (s == 0 ? Color.White : Color.Black) : Sim.Ars ? TxtDim : Txt, br.X + br.Width / 2, br.Y + 3, true);
+                }
+            }
+        }
+    }
+
+    /// <summary>[30.11.2026] Кнопка ступени или полоса замедлителя на виде сбоку под мышью.</summary>
+    string RetHit(PointF v)
+    {
+        if (!Lay.Profile.Contains(v)) return null;
+        foreach (var (r, ret, lv) in retButtons) if (r.Contains(v)) return $"тп-кнопка {ret} {lv}";
+        for (int i = 0; i < retBands.Count; i++) if (retBands[i].R.Contains(v)) return "тп-полоса " + i;
+        return null;
+    }
+
+    /// <summary>[30.11.2026] Щелчок по полосе: ступень сильнее по кругу. 2ТП-А и 2ТП-Б на одной полосе — тот, к которому
+    /// подходит отцеп; если отцепа нет — оба сразу.</summary>
+    void RetBandClick(int band)
+    {
+        if (band < 0 || band >= retBands.Count) return;
+        var idx = retBands[band].Idx;
+        var withCut = idx.Where(i => Sim.Retarders[i].Cut != null).ToArray();
+        var target = withCut.Length > 0 ? withCut : idx;
+        int cur = Sim.Retarders[target[0]].Step;
+        int next = cur >= 4 ? 0 : cur >= 2 ? 4 : 2;
+        foreach (var i in target) Sim.SetRetarder(i, next);
     }
 
     /// <summary>[ДОБАВЛЕНО 27.11.2026] Тормозные башмаки на виде сбоку: по кнопке-башмаку на каждый путь.
@@ -985,6 +1075,7 @@ public sealed class YardView : Control
         track = 0; cut = null;
         hoverWagon = null;
         if (Sim == null) return null;
+        if (RetHit(v) is string rh) return rh;   // [30.11.2026] замедлители на виде сбоку
         if (!Lay.Cur.Builtin) return HitTestGeo(v, out track, out cut);
         foreach (var sw in Sim.Switches.Skip(1))
         {
@@ -1047,12 +1138,30 @@ public sealed class YardView : Control
             if (track > 0) TrackMenu?.Invoke(track, e.Location);
             return;
         }
+        LeftClick(h, track, cut);
+        base.OnMouseDown(e);
+    }
+
+    /// <summary>[30.11.2026] Служебное (снимки, --click x y): щелчок левой кнопкой в точке схемы v — как мышью.</summary>
+    public void ClickAt(PointF v)
+    {
+        var h = HitTest(v, out int track, out var cut);
+        if (h != null) LeftClick(h, track, cut);
+    }
+
+    void LeftClick(string h, int track, Cut cut)
+    {
         if (h.StartsWith("башмак ")) { int k = int.Parse(h[7..]); Sim.SetShoe(k, !Sim.Shoe[k]); }   // [27.11.2026]
+        else if (h.StartsWith("тп-кнопка "))   // [30.11.2026]
+        {
+            var a = h[10..].Split(' ');
+            Sim.SetRetarder(int.Parse(a[0]), RetLevels[int.Parse(a[1])]);
+        }
+        else if (h.StartsWith("тп-полоса ")) RetBandClick(int.Parse(h[10..]));
         else if (h.StartsWith("стрелка ")) Sim.ThrowSwitch(int.Parse(h[8..]));
         else if (track > 0) Sim.RouteButton(track);
         else if (cut != null) Sim.SelectedCut = Sim.SelectedCut == cut ? null : cut;
         Clicked?.Invoke();
-        base.OnMouseDown(e);
     }
 
     void DrawHover(Graphics g)
@@ -1092,6 +1201,19 @@ public sealed class YardView : Control
         if (id.StartsWith("вагон ") && hoverWagon != null) return "\u0001" + WagonTip(hoverWagon);
         if (id.StartsWith("башмак ") && int.TryParse(id[7..], out int sk))
             return Sim.Shoe[sk] ? $"Путь {sk}: тормозной башмак уложен. Щелчок — снять" : $"Путь {sk}: башмака нет. Щелчок — уложить тормозной башмак";
+        if (id.StartsWith("тп-кнопка "))   // [30.11.2026]
+        {
+            var a = id[10..].Split(' ');
+            var rt = Sim.Retarders[int.Parse(a[0])];
+            string what = L.T(new[] { "Отпустить замедлитель — отцеп катится без торможения", "Тормозить слабо (ступень 2)", "Тормозить сильно (ступень 4)" }[int.Parse(a[1])]);
+            return "\u0001" + rt.Name + ": " + what + (Sim.Ars ? "\n" + L.T("Включена АРС — замедлители тормозят сами. Чтобы тормозить вручную, снимите галочку «АРС»") : "");
+        }
+        if (id.StartsWith("тп-полоса ") && int.TryParse(id[10..], out int bi) && bi < retBands.Count)
+        {
+            var names = string.Join(", ", retBands[bi].Idx.Select(i => Sim.Retarders[i].Name + " — " + L.T(Sim.Retarders[i].Step == 0 ? "отпущен" : $"ступень {Sim.Retarders[i].Step}")));
+            return "\u0001" + names + "\n" + L.T("Щелчок — тормозить сильнее: Отпустить → Слабо → Сильно → снова Отпустить. Кнопки над замедлителем — сразу нужная ступень") +
+                   (Sim.Ars ? "\n" + L.T("Включена АРС — замедлители тормозят сами. Чтобы тормозить вручную, снимите галочку «АРС»") : "");
+        }
         var r = Sim.Retarders.FirstOrDefault(x => x.Name == id);
         if (r != null) return $"Тормозная позиция {r.Name}: ступень {(r.Step == 0 ? "О (оттормозить)" : r.Step.ToString())}" + (r.Cut != null ? $", рек. скорость {r.Target * 3.6:0.0} км/ч" : "");
         if (id == "горочный светофор") return "Горочный светофор Г: " + YardSim.AspectName(Sim.Hump);

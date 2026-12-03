@@ -67,6 +67,8 @@ namespace StationApp.Core;
 //                  по ним ДНЦ стыкует схемы соседних станций; lvl, lvlpos — схемы одной программы в общей системе
 //                  координат (АКЖТ и пост: пути стыкуются край в край), lvlpos — порядок слева направо;
 //                popup — на станции открыто окно-вопрос или меню; control — управление у ДНЦ;
+//                [01.12.2026] menu {id, items:[{i, t, en, chk, sep, sub}]} — открытое меню (если нет окна-вопроса):
+//                ДНЦ показывает его у себя и отвечает t_menu {id, path:[i, …]} (выбран пункт) или t_menu {id} (закрыто)
 //                ui (если просили) — кнопки (t:"b"), галочки ("c") и надписи ("l") пульта по порядку; g — группа, gw — её ширина, nl — с новой строки
 //      s_scheme  {name, png, w, h, k, x0, tag}
 //      s_result.docs [{title, columns, rows}] — журналы ДУ-2/47/58/60, бланки, предупреждения, радиосвязь, автопроверка  [этап 4]
@@ -203,6 +205,9 @@ public static class Training
     public static Func<JsonElement, (string png, int w, int h, float k)?> RenderScheme;
     /// <summary>[ДОБАВЛЕНО 18.11.2026] ДНЦ нажал копию кнопки пульта: id, правой кнопкой мыши.</summary>
     public static Action<string, bool> ClickUi;
+    /// <summary>[ДОБАВЛЕНО 01.12.2026] ДНЦ выбрал пункт меню, открытого на станции его правой кнопкой (t_menu {id, path}),
+    /// или закрыл это меню (path нет).</summary>
+    public static Action<JsonElement> MenuUi;
     /// <summary>Преподаватель забрал управление (окно выводит себя вперёд).</summary>
     public static Action TakeOver;
     /// <summary>Откуда подавать поезда урока: название → действие (кнопки имитации станции).</summary>
@@ -516,6 +521,9 @@ public static class Training
                     return;
                 case "t_click":
                     if (ControlBy == AdminId) ClickUi?.Invoke(Str(d, "id"), Str(d, "btn") == "right");
+                    return;
+                case "t_menu":   // [ДОБАВЛЕНО 01.12.2026]
+                    if (ControlBy == AdminId) MenuUi?.Invoke(d);
                     return;
                 case "t_route" or "t_dir" or "t_unselect" or "t_depart" or "t_arrive" or "t_train":
                 {
