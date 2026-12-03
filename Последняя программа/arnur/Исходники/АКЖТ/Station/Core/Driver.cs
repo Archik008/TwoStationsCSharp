@@ -22,7 +22,11 @@ namespace StationApp.Core;
 //                        d_uncouple {train, index, tag} отцепить с вагона index (0 — от локомотива)
 //                        d_add {train, wagon: freight | passenger, tag}, d_remove {train, index, tag}
 //                        ([ИЗМЕНЕНО 02.12.2026] было kind: freight | passenger — совпадало с полем kind команды)
+//                        d_shunt {train, shunting, tag}  [ДОБАВЛЕНО 03.12.2026] режим: маневровый / поездной (на стоянке)
+//                        d_speed {train, kmh, tag}       [ДОБАВЛЕНО 03.12.2026] скорость ползунка, 5…80 км/ч
 //                        → s_result {tag, ok, reason}
+//  [ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (АЛС) в списке: als — g зелёный, y жёлтый, ry красный с жёлтым,
+//  r красный, w белый; sig, asp — светофор впереди и его показание (Правила сигнализации п. 2.24, РУ-30-80).
 //  При уходе к соседу машинист, ход и кабина едут в паспорте поезда (Core/Radio.cs) — ведёт дальше там.
 // =====================================================================
 
@@ -107,11 +111,34 @@ public static class Driver
             n = t.Number, sec = t.Head?.Label ?? "", cat = t.Category, sh = t.Shunting, dir = t.Dir.ToString(),
             loco = Shunting.IsLoco(t), wagons = t.Wagons, step = sim.StepSeconds,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
             cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
+            als = Als(t, out var sig), sig = sig?.Label ?? "", asp = sig == null ? "" : AspectInfo.Short(sig.Aspect),   // [ДОБАВЛЕНО 03.12.2026]
+            kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
             // поезд, поставленный ДСП: прицепить вагоны рядом / отцепить — когда стоит (Shunting.Couple / Uncouple сами проверят)
             couple = Shunting.IsLoco(t) ? Shunting.CanCouple(t) || Shunting.CanAttach(t) : Shunting.Standing(t),
             uncouple = Shunting.IsLoco(t) ? Shunting.CanUncouple(t) : t.Consist.Count > 0 && Shunting.Standing(t),
             consist = t.Consist.Select(w => new { n = w.Number, k = Shunting.KindTitle(w.Kind), p = Shunting.IsPassenger(w) }).ToList(),
         }).ToList(),
+    };
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Показание локомотивного светофора (Правила сигнализации п. 2.24):
+    /// поездной режим — по ближайшему поездному светофору впереди: зелёный (и жёлтый мигающий) → зелёный, жёлтый или два
+    /// жёлтых → жёлтый, запрещающий → красный с жёлтым; проехал запрещающий → красный; впереди светофора нет → белый.
+    /// Маневровый — белый: показания путевых светофоров не передаются, машинист едет по маневровым светофорам
+    /// (sig — ближайший впереди, любой).</summary>
+    static string Als(VirtualTrain t, out RailSignal sig)
+    {
+        sig = sim.SignalAhead(t, !t.Shunting);
+        if (t.Shunting) return "w";
+        if (t.AlsRed) return "r";
+        return sig == null ? "w" : AlsCode(sig.Aspect);
+    }
+
+    /// <summary>Огонь локомотивного светофора для показания путевого: g, y, ry (по имени — у Алгабаса огней больше).</summary>
+    public static string AlsCode(Aspect a) => a.ToString() switch
+    {
+        "Green" or "YellowBlink" or "GreenBlink" or "GreenBlinkYellow" or "YellowGreen" => "g",
+        "Yellow" or "TwoYellow" or "TwoYellowTopBlink" => "y",
+        _ => "ry",
     };
 
     /// <summary>Команда машиниста: "" — выполнено, иначе причина; null — не команда машиниста.</summary>
@@ -161,6 +188,19 @@ public static class Driver
                 break;
             case "d_add":
                 err = Shunting.AddWagonToLoco(t, Str(d, "wagon") == "passenger");   // [ИЗМЕНЕНО 02.12.2026] было "kind"
+                break;
+            case "d_shunt":   // [ДОБАВЛЕНО 03.12.2026] режим маневровый / поездной — машинист, на стоянке
+            {
+                bool on = Bool(d, "shunting");
+                if (t.Shunting == on) break;
+                if (t.Drive) return "режим меняют на стоянке — сначала «Стоп»";
+                // локомотив, не поставленный ДСП, в поездном режиме остаётся у машиниста (TrainSim.Drivable)
+                if (!on && t.Category != "локомотив") t.Placed = true;
+                sim.SetShunting(t, on);
+                break;
+            }
+            case "d_speed":   // [ДОБАВЛЕНО 03.12.2026] скорость — ползунок машиниста
+                t.DriveKmh = Math.Clamp(Int(d, "kmh"), 5, 80);
                 break;
             case "d_remove":
                 err = Shunting.RemoveWagonFromLoco(t, d.TryGetProperty("index", out var ie) && ie.TryGetInt32(out var iv) ? iv : -1);

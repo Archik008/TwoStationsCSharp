@@ -95,6 +95,12 @@ public class VirtualTrain
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
     /// режиме его, как и локомотив, ведёт машинист.</summary>
     public bool Placed;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист, Core/Driver.cs): поезд проехал поездной светофор
+    /// с запрещающим показанием — на локомотивном красный, пока не проедет следующий поездной светофор.</summary>
+    public bool AlsRed;
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Скорость, которую задал машинист ползунком, км/ч (0 — не задана: участок за
+    /// StepSeconds, как раньше). 40 км/ч — участок за StepSeconds, 80 — вдвое быстрее, 20 — вдвое медленнее.</summary>
+    public int DriveKmh;
 }
 
 /// <summary>[ДОБАВЛЕНО 23.10.2026, этап 7] Вагон: номер (первая цифра — род), гружёный / порожний, куда (ПНП станции или транзит).</summary>
@@ -128,6 +134,8 @@ public class TrainSim
     /// сами не трогаются, светофоры не проверяют, могут уйти на перегон и к соседу. Поезда — как раньше, по сигналам.</summary>
     public bool ManualLocos;
     public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — StepSeconds).</summary>
+    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? StepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, 80) : StepSeconds;
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Кого может вести машинист: локомотив (маневровый, категория «локомотив») или поезд,
     /// поставленный ДСП вручную (Placed). Поезда по расписанию — нет.</summary>
     public static bool Drivable(VirtualTrain t) => t != null && !t.NoLoco && (t.Shunting || t.Category == "локомотив" || t.Placed);
@@ -269,6 +277,7 @@ public class TrainSim
         t.Cells.Reverse();
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
         if (t.Consist.Count > 0) t.WagonsAhead = !t.WagonsAhead;   // [ДОБАВЛЕНО 26.11.2026]
+        t.AlsRed = false;   // [ДОБАВЛЕНО 03.12.2026] другая кабина — локомотивный светофор снова по светофору впереди
         t.Timer = 0;
         // [ИЗМЕНЕНО 30.11.2026] стоял — так и стоит до следующего шага (было: причина стиралась, и 2 с поезд считался
         // движущимся — «Отцепиться» отвечало «состав движется»)
@@ -340,7 +349,7 @@ public class TrainSim
                     continue;
                 }
                 t.Timer += dt;
-                if (t.Timer + 1e-6 < StepSeconds) continue;
+                if (t.Timer + 1e-6 < ManualStep(t)) continue;   // [ИЗМЕНЕНО 03.12.2026] скорость — ползунком машиниста
                 t.Timer = 0;
                 var before = t.Head;
                 Advance(t);
@@ -484,6 +493,9 @@ public class TrainSim
             return;
         }
 
+        // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор: проехал поездной светофор — красный, если он был запрещающим
+        if (step.Signal != null && step.Signal.Dir == t.Dir && !step.Signal.IsShuntOnly)
+            t.AlsRed = !t.Shunting && Driver.AlsCode(step.Signal.Aspect) == "ry";
         t.Waiting = "";
         t.Dir = step.Dir;
         t.Cells.Insert(0, nextSec);
@@ -499,6 +511,25 @@ public class TrainSim
         il.ComputeAspects();   // автоблокировка реагирует сразу, как рельсовая цепь
         il.NotifyChanged();
         if (t.BackSteps > 0 && --t.BackSteps == 0) BackedUp?.Invoke(t);   // [ДОБАВЛЕНО 23.10.2026, этап 4] осаживание закончено
+    }
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист): ближайший светофор впереди по ходу поезда —
+    /// по тем же шагам топологии, по которым поезд едет (через стрелки, как они стоят сейчас). trainOnly — только
+    /// поездные (маневровые пропускаются). null — впереди светофора нет (упор, уход со схемы, стрелка не по ходу).</summary>
+    public RailSignal SignalAhead(VirtualTrain t, bool trainOnly, int max = 40)
+    {
+        var sec = t.Head;
+        var dir = t.Dir;
+        for (int i = 0; sec != null && i < max; i++)
+        {
+            var step = next(sec, dir);
+            if (step == null) return null;
+            if (step.Signal != null && step.Signal.Dir == dir && !(trainOnly && step.Signal.IsShuntOnly)) return step.Signal;
+            if (step.Exit || step.Buffer || step.Section == null) return null;
+            sec = step.Section;
+            dir = step.Dir;
+        }
+        return null;
     }
 
     /// <summary>Почему поезд не может проехать светофор попутного направления (null — может).

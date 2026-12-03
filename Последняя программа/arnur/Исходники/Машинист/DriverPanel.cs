@@ -18,13 +18,23 @@ namespace DriverApp;
 //  [ДОБАВЛЕНО 02.12.2026] Части панели — группами (gHead, gList, gSpeed, gCtl, gPult): на одном мониторе — столбиком
 //  в окне схем, на двух — в кабине (CabView — часть окна на втором мониторе) крупно, в две колонки (ToCab / ToSide, ScaleUi). Спидометр (SpeedGauge) —
 //  расчётная скорость: только показывает, на движение не влияет.
+//  [ИЗМЕНЕНО 03.12.2026] Кабина — только нужное машинисту: слева — локомотив, режим «Маневровый / Поездной»,
+//  «Назад / Стоп / Вперёд», прицепка, отцепка, ответ станции; посередине — спидометр; справа вверху — локомотивный
+//  светофор (AlsLight, показание присылает станция). Список локомотивов, «Взять / Отпустить», вагоны и пульт —
+//  на мониторе схем (в левой панели окна).
+//  [ИЗМЕНЕНО 03.12.2026, вторая правка] Ползунок скорости (SpeedSlider) — под спидометром, рядом с «Вперёд»: задаёт
+//  скорость локомотива (станция двигает его быстрее / медленнее). Кабина — по удобству: сверху слева — какой
+//  локомотив и режим (смотреть), посередине — спидометр, под ним — ход и ползунок, ниже — прицепка (руки),
+//  справа вверху — локомотивный светофор (на уровне глаз).
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
 {
     record Wag(string N, string K, bool P);
     record Loco(string Station, int N, string Sec, string Cat, bool Sh, string Dir, string Cab, string Driver, bool Drive,
-                string Waiting, bool Couple, bool Uncouple, List<Wag> Consist, bool IsLoco = true, double Step = 2);
+                string Waiting, bool Couple, bool Uncouple, List<Wag> Consist, bool IsLoco = true, double Step = 2,
+                string Als = "", string Sig = "", string Asp = "",   // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
+                int Kmh = 0);                                        // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана)
 
     class StationLocos
     {
@@ -42,8 +52,20 @@ public class DriverPanel : FlowLayoutPanel
     readonly ToolTip tips = new();
     readonly List<Button> needSel = new();
     // [ДОБАВЛЕНО 02.12.2026] группы панели (кабина на втором мониторе) и спидометр
-    readonly FlowLayoutPanel gHead = Group(), gList = Group(), gSpeed = Group(), gCtl = Group(), gPult = Group();
+    readonly FlowLayoutPanel gHead = Group(), gList = Group(), gSpeed = Group(), gPult = Group();
     readonly SpeedGauge gauge = new();
+    // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор, режим, вагоны (вагоны — не в кабине)
+    readonly FlowLayoutPanel gAls = Group(), gWag = Group();
+    // [ДОБАВЛЕНО 03.12.2026, вторая правка] управление делится: gInfo — локомотив и режим, gDrive — ход, ползунок, прицепка
+    readonly FlowLayoutPanel gInfo = Group(), gDrive = Group();
+    FlowLayoutPanel moveRow;
+    readonly SpeedSlider slider = new();
+    readonly Label lblNo = new() { AutoSize = true, Font = new Font("Segoe UI", 13f, FontStyle.Bold), Margin = new Padding(3, 6, 3, 0) };
+    int sentKmh;
+    long sentAt;
+    readonly AlsLight als = new();
+    readonly Label lblSig = new() { AutoSize = true, MaximumSize = new Size(210, 0), Margin = new Padding(3, 6, 3, 4) };
+    Button bShunt, bTrain;
     readonly System.Windows.Forms.Timer speedTimer = new() { Interval = 100 };
     float speed;
     string moveDir = "";
@@ -68,11 +90,24 @@ public class DriverPanel : FlowLayoutPanel
         };
         tips.SetToolTip(list, "Локомотивы (маневровые и категории «локомотив») и поезда, поставленные ДСП вручную, всех станций на связи.\nПоезда по расписанию идут по сигналам — их здесь нет. Выберите свой");
         gList.Controls.Add(list);
-        gSpeed.Controls.Add(gauge);
-        gCtl.Controls.Add(lblSel);
-
-        gCtl.Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
+        // [ИЗМЕНЕНО 03.12.2026] «Взять / Отпустить» — под списком (на мониторе схем), было — в управлении (в кабине)
+        gList.Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
                          Btn("Отпустить", "d_release", "Отпустить локомотив — его сможет взять другой машинист")));
+        gSpeed.Controls.Add(gauge);
+        // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
+        gAls.FlowDirection = FlowDirection.LeftToRight;
+        gAls.Controls.Add(als);
+        gAls.Controls.Add(lblSig);
+        tips.SetToolTip(als, "Локомотивный светофор: зелёный, жёлтый, красный с жёлтым, красный, белый (сверху вниз).\n" +
+                             "Повторяет поездной светофор впереди; в маневровом режиме — белый");
+        gInfo.Controls.Add(lblNo);   // [ДОБАВЛЕНО 03.12.2026, вторая правка] номер — крупно
+        gInfo.Controls.Add(lblSel);
+        // [ДОБАВЛЕНО 03.12.2026] режим локомотива: маневровый / поездной (переключать — на стоянке)
+        bShunt = ModeBtn("Маневровый", true, "Маневровый режим: по маневровым светофорам (лунно-белый); локомотивный светофор — белый");
+        bTrain = ModeBtn("Поездной", false, "Поездной режим: по поездным светофорам; локомотивный светофор повторяет светофор впереди");
+        bShunt.Margin = new Padding(2, 2, 0, 2);   // две половины одного переключателя — вплотную
+        bTrain.Margin = new Padding(0, 2, 2, 2);
+        gInfo.Controls.Add(Row(new Label { Text = "Режим:", AutoSize = true, Margin = new Padding(3, 8, 3, 3) }, bShunt, bTrain));
         var bBack = Btn("◀ Назад", "d_move", "Ехать назад (от кабины) до «Стоп» или препятствия", ("dir", "back"));
         var bStop = Btn("■ Стоп", "d_move", "Остановиться", ("dir", "stop"));
         var bFwd = Btn("Вперёд ▶", "d_move", "Ехать вперёд (куда смотрит кабина) до «Стоп» или препятствия", ("dir", "fwd"));
@@ -83,18 +118,32 @@ public class DriverPanel : FlowLayoutPanel
         bStop.BackColor = Color.FromArgb(200, 60, 50);
         bStop.ForeColor = Color.White;
         frBack = Frame(bBack); frStop = Frame(bStop); frFwd = Frame(bFwd);
-        gCtl.Controls.Add(Row(frBack, frStop, frFwd));
+        moveRow = Row(frBack, frStop, frFwd);
+        gDrive.Controls.Add(moveRow);
+        // [ДОБАВЛЕНО 03.12.2026, вторая правка] ползунок скорости: в кабине — в строке хода, справа от «Вперёд»;
+        // на одном мониторе — строкой ниже (в узкой панели не помещается)
+        slider.Changed += v =>
+        {
+            if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
+            sentKmh = v;
+            sentAt = Environment.TickCount64;
+            Send("d_speed", ("kmh", v));
+        };
+        tips.SetToolTip(slider, "Скорость локомотива, км/ч: тянуть мышью, колесо мыши или стрелки клавиатуры.\n" +
+                                "Поедет с ней по «Вперёд» / «Назад» (и уже едущий — сразу)");
+        gDrive.Controls.Add(slider);
         var bUnc = new Button { Text = "Отцепить…", AutoSize = true, Margin = new Padding(2) };
         bUnc.Click += (_, _) => UncoupleMenu(bUnc);
         tips.SetToolTip(bUnc, "Отцепить вагоны: выбрать вагон, с которого отцепить (вагоны от локомотива по порядку)");
         needSel.Add(bUnc);
-        gCtl.Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc,
+        gDrive.Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc));
+        gDrive.Controls.Add(lblMsg);
+        // [ИЗМЕНЕНО 03.12.2026] вагоны — своей группой (не в кабине); «− вагон» был в строке с «Прицепить»
+        gWag.Controls.Add(Row(Btn("+ грузовой", "d_add", "Добавить грузовой вагон к локомотиву", ("wagon", "freight")),
+                         Btn("+ пассажирский", "d_add", "Добавить пассажирский вагон к локомотиву", ("wagon", "passenger")),
                          Btn("− вагон", "d_remove", "Убрать последний вагон")));
-        gCtl.Controls.Add(Row(Btn("+ грузовой", "d_add", "Добавить грузовой вагон к локомотиву", ("wagon", "freight")),
-                         Btn("+ пассажирский", "d_add", "Добавить пассажирский вагон к локомотиву", ("wagon", "passenger"))));
-        gCtl.Controls.Add(lblMsg);
         AddPultUi();   // [ДОБАВЛЕНО 02.12.2026]
-        Controls.AddRange(new Control[] { gHead, gList, gSpeed, gCtl, gPult });
+        Controls.AddRange(SideOrder);
         speedTimer.Tick += (_, _) => TickSpeed();
         speedTimer.Start();
         Cab.Panel = this;
@@ -113,30 +162,66 @@ public class DriverPanel : FlowLayoutPanel
 
     static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
 
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Части панели по порядку в левой панели окна (один монитор).</summary>
+    Control[] SideOrder => new Control[] { gHead, gList, gSpeed, gAls, gInfo, gDrive, gWag, gPult };
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Кнопка режима: нажата та, в каком режиме локомотив (ShowSel).</summary>
+    Button ModeBtn(string text, bool shunting, string tip)
+    {
+        var b = new Button { Text = text, AutoSize = true, Margin = new Padding(2), FlatStyle = FlatStyle.Flat, BackColor = SystemColors.Control };
+        b.FlatAppearance.BorderColor = Color.FromArgb(40, 110, 190);
+        b.Click += (_, _) => { if (Selected() is { } l && l.Sh != shunting) Send("d_shunt", ("shunting", shunting)); };
+        tips.SetToolTip(b, tip);
+        needSel.Add(b);
+        return b;
+    }
+
     // ---------------- кабина на втором мониторе  [ДОБАВЛЕНО 02.12.2026] ----------------
 
     /// <summary>Панель — в кабине (CabView), а не в левой панели окна.</summary>
-    public bool InCab => gCtl.Parent != this;
+    public bool InCab => gDrive.Parent != this;
 
-    /// <summary>Перенести части панели в кабину: слева — заголовок, список, пульт; справа — спидометр и управление; крупнее в k раз.</summary>
-    public void ToCab(Control left, Control right, float k)
+    /// <summary>[ИЗМЕНЕНО 03.12.2026] Перенести в кабину только нужное машинисту. Размер — по монитору кабины r.
+    /// [ИЗМЕНЕНО 03.12.2026, вторая правка] по удобству (CabView — колонки 24 / 56 / 20 %, строки 56 / 44 %):
+    /// слева вверху — номер, где стоит, режим; посередине — спидометр, под ним — «Назад / Стоп / Вперёд» и ползунок
+    /// скорости, ниже — прицепка, отцепка, ответ станции; справа вверху — локомотивный светофор.
+    /// Остальное (список, «Взять / Отпустить», вагоны, пульт) остаётся в левой панели окна, на мониторе схем.</summary>
+    public void ToCab(CabView v, Rectangle r)
     {
+        int midW = (int)(r.Width * CabView.MidPart) - 60;
+        // строка хода (3 кнопки в рамках и ползунок 290) ≈ 565 точек при k = 1 — во всю среднюю колонку
+        float k = Math.Clamp(Math.Min(r.Height / 470f, midW / 565f), 1f, 2.4f);
         ScaleUi(k);
-        var gb = baseUi[gauge].Size;   // спидометр в кабине — ещё в 1,4 раза крупнее
-        gauge.Size = new Size((int)(gb.Width * k * 1.4f), (int)(gb.Height * k * 1.4f));
-        if (InCab) return;
-        left.Controls.AddRange(new Control[] { gHead, gList, gPult });
-        right.Controls.AddRange(new Control[] { gSpeed, gCtl });
-        Visible = false;
+        int gw = (int)Math.Min(midW, r.Height * CabView.TopPart / 0.52f - 40);   // спидометр — во всю колонку, по высоте строки
+        gauge.Size = new Size(gw, (int)(gw * 0.46f));
+        int ah = (int)(r.Height * 0.42f);                                        // светофор — «не большой, не маленький»
+        als.Size = new Size((int)(ah * 0.27f), ah);
+        gAls.FlowDirection = FlowDirection.TopDown;
+        int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
+        lblSel.MaximumSize = new Size(leftW, 0);
+        lblMsg.MaximumSize = new Size(midW, 0);
+        if (moveRow.Controls.Contains(slider) == false) moveRow.Controls.Add(slider);   // ползунок — справа от «Вперёд»
+        slider.Margin = new Padding((int)(16 * k), (int)(2 * k), 0, 0);
+        slider.Size = new Size((int)(290 * k), (int)(62 * k));   // в кабине — крупнее, вровень с кнопками хода
+        if (!InCab)
+        {
+            v.Put(gInfo, 0, 0, AnchorStyles.Top | AnchorStyles.Left);
+            v.Put(gSpeed, 1, 0, AnchorStyles.Bottom);
+            v.Put(gDrive, 1, 1, AnchorStyles.Top);
+            v.Put(gAls, 2, 0, AnchorStyles.Top | AnchorStyles.Right, rowSpan: 2);
+        }
+        ShowSel();   // подписи светофора — короче в кабине
     }
 
-    /// <summary>Вернуть части панели в окно схем (один монитор), в обычном размере.</summary>
+    /// <summary>Вернуть части панели в левую панель окна (один монитор), в обычном размере.</summary>
     public void ToSide()
     {
         ScaleUi(1f);
-        if (!InCab) return;
-        Controls.AddRange(new Control[] { gHead, gList, gSpeed, gCtl, gPult });
-        Visible = true;
+        gAls.FlowDirection = FlowDirection.LeftToRight;
+        foreach (var g in new[] { gInfo, gDrive, gSpeed, gAls }) g.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+        if (slider.Parent != gDrive) { gDrive.Controls.Add(slider); gDrive.Controls.SetChildIndex(slider, 1); }   // под строкой хода
+        if (InCab) { SuspendLayout(); foreach (var g in SideOrder) Controls.Add(g); ResumeLayout(); }   // по порядку (Add своего — в конец)
+        ShowSel();
     }
 
     record Base(Font Font, Size Min, Size Max, Size Size, Padding Margin, Padding Padding, bool Fixed);
@@ -167,7 +252,7 @@ public class DriverPanel : FlowLayoutPanel
             c.Size = S(b.Size);
             foreach (Control x in c.Controls) Walk(x);
         }
-        var groups = new[] { gHead, gList, gSpeed, gCtl, gPult };
+        var groups = new[] { gSpeed, gAls, gInfo, gDrive };   // [ИЗМЕНЕНО 03.12.2026] крупнее — только то, что уходит в кабину
         foreach (var g in groups) Remember(g);
         SuspendLayout();
         foreach (var g in groups) Walk(g);
@@ -183,7 +268,8 @@ public class DriverPanel : FlowLayoutPanel
         float target = 0;
         if (l != null && l.Drive)
         {
-            target = (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));
+            // [ИЗМЕНЕНО 03.12.2026] задана ползунком — она
+            target = l.Kmh > 0 ? l.Kmh : (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));
             moveDir = l.Dir == l.Cab ? "вперёд ▶" : "◀ назад";
         }
         float dt = speedTimer.Interval / 1000f;
@@ -245,7 +331,9 @@ public class DriverPanel : FlowLayoutPanel
                                 x.TryGetProperty("consist", out var c) && c.ValueKind == JsonValueKind.Array
                                     ? c.EnumerateArray().Select(w => new Wag(Str(w, "n"), Str(w, "k"), Bool(w, "p"))).ToList() : new(),
                                 !x.TryGetProperty("loco", out _) || Bool(x, "loco"),
-                                x.TryGetProperty("step", out var st2) && st2.TryGetDouble(out var sv) && sv > 0 ? sv : 2));   // [ДОБАВЛЕНО 02.12.2026] с на участок
+                                x.TryGetProperty("step", out var st2) && st2.TryGetDouble(out var sv) && sv > 0 ? sv : 2,   // [ДОБАВЛЕНО 02.12.2026] с на участок
+                                Str(x, "als"), Str(x, "sig"), Str(x, "asp"),   // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
+                                Int(x, "kmh")));                               // [ДОБАВЛЕНО 03.12.2026] скорость ползунка
                     data[from] = sl;
                     break;
                 }
@@ -307,12 +395,45 @@ public class DriverPanel : FlowLayoutPanel
     {
         var l = Selected();
         foreach (var b in needSel) b.Enabled = l != null && (l.Driver.Length == 0 || l.Driver == Net.Me);
+        ShowAls(l);
+        // [ДОБАВЛЕНО 03.12.2026, вторая правка] ползунок: скорость локомотива (что прислала станция; только что
+        // выбранное — 1,5 с не трогаем, пока станция не ответила); пока тянут — не трогаем
+        slider.Enabled = l != null && (l.Driver.Length == 0 || l.Driver == Net.Me);
+        if (l != null && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)
+            slider.Value = l.Kmh > 0 ? l.Kmh : l.Consist.Count > 0 ? 25 : 40;
+        lblNo.Text = l == null ? "" : $"№{l.N}" + (l.IsLoco ? "" : L.T(" · поезд"));
+        lblNo.Visible = l != null;
         if (l == null) { lblSel.Text = L.T("Локомотив не выбран."); return; }
         string cab = l.Cab == "Right" ? "→" : "←";
-        lblSel.Text = L.F("№{0} на {1} («{2}»), кабина {3}", l.N, l.Sec, Net.Get(l.Station)?.Title, cab) +
-                      (l.Waiting.Length > 0 ? "\n" + L.T(l.Waiting) : "") +
+        // [ИЗМЕНЕНО 03.12.2026, вторая правка] номер — крупно отдельной строкой (lblNo); было «№{0} на {1} («{2}»), кабина {3}»
+        lblSel.Text = L.F("на {0} («{1}»)", l.Sec, Net.Get(l.Station)?.Title) + "\n" + L.F("Кабина {0}", cab) +
+                      // [ИЗМЕНЕНО 03.12.2026] «ждёт машиниста» не пишем — и так ясно (меньше лишнего в кабине)
+                      (l.Waiting.Length > 0 && !l.Waiting.Contains("ждёт машиниста") ? "\n" + L.T(l.Waiting) : "") +
                       (l.Consist.Count > 0 ? "\n" + L.F("Вагонов: {0} (пассажирских {1})", l.Consist.Count, l.Consist.Count(w => w.P)) : "") +
                       (l.Driver.Length > 0 && l.Driver != Net.Me ? "\n" + L.T("Его ведёт другой машинист.") : "");
+    }
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор, светофор впереди и режим выбранного локомотива.</summary>
+    void ShowAls(Loco l)
+    {
+        bool manual = l != null && data.TryGetValue(l.Station, out var s) && s.Manual;
+        als.Code = l == null || !manual ? "" : l.Als;
+        string ahead = l == null || l.Sig.Length == 0 ? "" : $"{l.Sig} — {L.T(l.Asp)}";
+        string light = (l?.Als ?? "") switch
+        {
+            "g" => "зелёный", "y" => "жёлтый", "ry" => "красный с жёлтым", "r" => "красный", "w" => "белый", _ => "",
+        };
+        if (InCab)   // в кабине — коротко: только светофор впереди
+            lblSig.Text = ahead.Length > 0 ? L.F("Впереди: {0}", ahead) : "";
+        else
+            lblSig.Text = L.T("Локомотивный светофор") + (als.Code.Length > 0 ? ": " + L.T(light) : L.T(": выключен")) +
+                          (ahead.Length > 0 ? "\n" + L.F("Впереди: {0}", ahead) : "");
+        foreach (var (b, sh) in new[] { (bShunt, true), (bTrain, false) })
+        {
+            bool cur = l != null && l.Sh == sh;
+            b.BackColor = cur ? Color.FromArgb(40, 110, 190) : SystemColors.Control;
+            b.ForeColor = cur ? Color.White : SystemColors.ControlText;
+        }
     }
 
     void UncoupleMenu(Control at)

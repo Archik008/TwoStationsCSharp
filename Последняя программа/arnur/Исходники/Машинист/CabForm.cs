@@ -5,37 +5,48 @@ namespace DriverApp;
 //  [ИЗМЕНЕНО 03.12.2026] как у АКЖТ: одно окно на оба монитора (рядом, слева или справа), у каждого монитора — своя
 //  часть окна: на одном — схемы станций (лента и список станций), на другом — кабина (CabView) во весь монитор.
 //  Было: кабина — отдельным окном (CabForm) на втором мониторе, окно схем — на первом.
-//  В кабине — панель машиниста (DriverPanel) крупно, в две колонки: слева — список локомотивов и пульт, справа —
-//  спидометр, выбранный локомотив и кнопки «Назад / Стоп / Вперёд», прицепка, отцепка, вагоны. На одном мониторе
-//  кабины нет: панель — в левой части окна схем, как раньше. Какой монитор — кабина, меняет «⇄» (Settings.CabOnPrimary).
-//  Часть окна и её монитор задаёт DncForm.PlaceOnScreens (CabFactory, CabScreen → Cab.Place).
+//  [ИЗМЕНЕНО 03.12.2026] В кабине — только нужное машинисту. Было: две колонки со всей панелью (список, пульт, вагоны).
+//  [ИЗМЕНЕНО 03.12.2026, вторая правка] Раскладка по удобству — колонки 24 / 56 / 20 %, строки 56 / 44 %:
+//    ┌──────────────┬──────────────────────────────┬───────────┐
+//    │ №1           │                              │  ┌─┐      │
+//    │ где, вагоны  │        спидометр             │  │●│ локо- │
+//    │ режим        │                              │  │●│ мотив-│
+//    ├──────────────┼──────────────────────────────┤  │●│ ный   │
+//    │              │ ◀ Назад ■ Стоп Вперёд ▶ ═●══ │  └─┘      │
+//    │              │ Прицепить  Отцепить…         │ впереди   │
+//    └──────────────┴──────────────────────────────┴───────────┘
+//  Смотреть — сверху (номер, светофор на уровне глаз), руки — внизу посередине (ход, ползунок скорости рядом
+//  с «Вперёд», прицепка). На одном мониторе кабины нет: панель — в левой части окна, как раньше. Какой монитор —
+//  кабина, меняет «⇄» (Settings.CabOnPrimary). Часть окна и её монитор задаёт DncForm.PlaceOnScreens
+//  (CabFactory, CabScreen → Cab.Place).
 // =====================================================================
 
-/// <summary>Часть окна «кабина» — во весь свой монитор.</summary>
+/// <summary>Часть окна «кабина» — во весь свой монитор: 3 колонки × 2 строки (см. схему выше).</summary>
 public class CabView : Panel
 {
-    public readonly FlowLayoutPanel LeftCol, RightCol;
+    public const float LeftPart = 0.24f, MidPart = 0.56f, RightPart = 0.20f, TopPart = 0.56f;
+    readonly TableLayoutPanel table = new() { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 2, Padding = new Padding(28, 20, 28, 20) };
 
     public CabView()
     {
         Visible = false;
         BackColor = Color.FromArgb(232, 236, 240);
         Font = new Font("Segoe UI", 9f);
-        var table = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(24, 16, 24, 16) };
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-        table.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        LeftCol = Col();
-        RightCol = Col();
-        table.Controls.Add(LeftCol, 0, 0);
-        table.Controls.Add(RightCol, 1, 0);
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, LeftPart * 100));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, MidPart * 100));
+        table.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, RightPart * 100));
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, TopPart * 100));
+        table.RowStyles.Add(new RowStyle(SizeType.Percent, (1 - TopPart) * 100));
         Controls.Add(table);
     }
 
-    static FlowLayoutPanel Col() => new()
+    /// <summary>Поставить часть панели в клетку (колонка 0…2, строка 0…1); anchor — где в клетке.</summary>
+    public void Put(Control c, int col, int row, AnchorStyles anchor, int rowSpan = 1)
     {
-        Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoScroll = true, Margin = new Padding(8, 0, 8, 0),
-    };
+        c.Anchor = anchor;
+        table.Controls.Add(c, col, row);
+        table.SetRowSpan(c, rowSpan);
+    }
 }
 
 /// <summary>Где панель машиниста: в окне схем (один монитор) или в кабине на другом мониторе.</summary>
@@ -51,12 +62,7 @@ public static class Cab
     public static void Place(Rectangle? area)
     {
         if (Panel == null || View == null) return;
-        if (area is { } r)
-        {
-            // крупнее — по монитору: высота колонки панели ≈ 520 точек при k = 1, ширина правой (спидометр ×1,4) ≈ 370
-            float k = Math.Clamp(Math.Min(r.Height / 520f, (r.Width - 120) / 2f / 370f), 1f, 2.4f);
-            Panel.ToCab(View.LeftCol, View.RightCol, k);
-        }
+        if (area is { } r) Panel.ToCab(View, r);
         else Panel.ToSide();
     }
 }
