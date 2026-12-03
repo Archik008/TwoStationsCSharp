@@ -243,8 +243,9 @@ public static class Shunting
     public static VirtualTrain GroupNear(VirtualTrain loco)
     {
         if (loco.Head == null) return null;
-        var ahead = sim.Peek(loco.Head, loco.Dir)?.Section;
-        var behind = sim.Peek(loco.Cells[^1], loco.Dir == Dir.Right ? Dir.Left : Dir.Right)?.Section;
+        // [ИЗМЕНЕНО 03.12.2026, пятая правка] PeekRails: через стрелку не по ходу не сцепляются (было Peek)
+        var ahead = sim.PeekRails(loco.Head, loco.Dir)?.Section;
+        var behind = sim.PeekRails(loco.Cells[^1], loco.Dir == Dir.Right ? Dir.Left : Dir.Right)?.Section;
         return sim.Trains.FirstOrDefault(g => g.NoLoco && g != loco &&
                                               (g.Cells.Intersect(loco.Cells).Any() || g.Cells.Contains(ahead) || g.Cells.Contains(behind)));
     }
@@ -256,7 +257,7 @@ public static class Shunting
         var g = GroupNear(loco);
         if (g == null) return "рядом нет отцепленных вагонов — подъезжайте вплотную";
         // [ИЗМЕНЕНО 26.11.2026] вагоны сзади — в хвост состава (было: всегда в голову, и состав «упирался» сам в себя)
-        var ahead = sim.Peek(loco.Head, loco.Dir)?.Section;
+        var ahead = sim.PeekRails(loco.Head, loco.Dir)?.Section;   // [ИЗМЕНЕНО 03.12.2026, пятая правка] было Peek
         bool front = g.Cells.Contains(ahead) ||
                      (g.LeftBy == loco && g.LeftDir == loco.Dir && g.Cells.Intersect(loco.Cells).Any());
         if (loco.Consist.Count == 0) loco.WagonsAhead = front;
@@ -357,7 +358,8 @@ public static class Shunting
         var same = sim.Trains.FirstOrDefault(x => x != loco && !x.NoLoco && !x.Leaving && !x.Fenced && x.LeftBy == loco && x.LeftDir == toward &&
                                                   x.Cells.Intersect(loco.Cells).Any());
         if (same != null) return same;
-        var at = (loco.WagonsAhead ? sim.Peek(loco.Head, loco.Dir) : sim.Peek(loco.Cells[^1], Opp(loco.Dir)))?.Section;
+        // [ИЗМЕНЕНО 03.12.2026, пятая правка] PeekRails: к поезду за стрелкой не по ходу не прицепляют (было Peek)
+        var at = (loco.WagonsAhead ? sim.PeekRails(loco.Head, loco.Dir) : sim.PeekRails(loco.Cells[^1], Opp(loco.Dir)))?.Section;
         // [ИЗМЕНЕНО 27.11.2026] к ограждённому составу не прицепляют
         return at == null ? null : sim.Trains.FirstOrDefault(x => x != loco && !x.NoLoco && !x.Leaving && !x.Fenced && x.Cells.Contains(at));
     }

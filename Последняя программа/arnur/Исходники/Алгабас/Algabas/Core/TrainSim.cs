@@ -182,6 +182,10 @@ public class TrainSim
     public event Action<VirtualTrain> BackedUp;
     /// <summary>Куда поезд попадёт из участка (без проверок) — соседний участок для номера поезда на макете.</summary>
     public TrackStep Peek(TrackSection from, Dir dir) => next(from, dir);
+
+    /// <summary>[ДОБАВЛЕНО 03.12.2026, пятая правка] Соседний участок по рельсам: null, если стрелка между ними стоит не
+    /// по ходу (OffRails). Для сцепки — сквозь стрелку на другой путь вагоны не сцепляются.</summary>
+    public TrackStep PeekRails(TrackSection from, Dir dir) => next(from, dir) is { OffRails: false } s ? s : null;
     public void OnSpawned(VirtualTrain t) => Spawned?.Invoke(t);
 
     public TrainSim(Interlocking interlocking, NextStep topology)
@@ -598,6 +602,11 @@ public class TrainSim
     TrackStep TryCut(VirtualTrain t, TrackSection head)
     {
         if (head.LockedBy == null && !t.FaultBrakes) return null;
+        // [ДОБАВЛЕНО 03.12.2026, пятая правка] локомотив машиниста (ручное управление) стрелку не взрезает — встаёт
+        // перед ней: машинист сам держит скорость. Было: стоял на участке, замкнутом маршрутом (например, поезд принят
+        // на путь, а маршрут ещё не разомкнут), — стрелка перекидывалась под ним, и он проезжал стрелку не по ходу.
+        // Взрез — только при отказе тормозов.
+        if (IsManual(t) && !t.FaultBrakes) return null;
         foreach (var sw in il.Switches.Values)
         {
             if (sw.MoveTimer > 0 || sw.Clamp.Length > 0 || sw.Cut) continue;
