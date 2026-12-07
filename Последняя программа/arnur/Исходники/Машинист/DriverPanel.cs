@@ -530,9 +530,14 @@ public class DriverPanel : FlowLayoutPanel
     readonly Label lblKeys = new() { AutoSize = true, MaximumSize = new Size(262, 0), ForeColor = Color.DimGray, Margin = new Padding(3, 2, 3, 4) };
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] want, wantSentAt (ход по ручке) убраны
     bool[] prevBtn = new bool[5];
-    // [ИЗМЕНЕНО 07.12.2026, третья правка] кнопка срабатывает, только если её видели отпущенной после подключения пульта: нажатая (или залипшая,
-    // замкнутая) с самого подключения — не звук «постоянно», а подсказка в строке пульта
-    bool[] btnReady = new bool[5];
+    // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] ПОКОЙ кнопки — её состояние при подключении пульта (btnRest), нажата — когда не как в покое. Так кнопка
+    // работает при любом подключении: к GND (в покое 0) или к 5V / нормально-замкнутая (в покое 1). Было (третья
+    // правка): нажата = 1, а нажатую с подключения не включали (btnReady) — у кнопки «наоборот» звук играл при
+    // отпускании и стихал при нажатии. Не как в покое дольше 30 с подряд — значит, при подключении кнопку держали:
+    // покой переучивается.
+    bool[] btnRest;
+    readonly long[] btnAwayAt = new long[5];
+    const int BtnRelearnMs = 30000;
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
     bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные ручки скорости пришли
@@ -653,7 +658,7 @@ public class DriverPanel : FlowLayoutPanel
             savedPort = name;
             SavePult();
             prevBtn = new bool[5];
-            btnReady = new bool[5];
+            btnRest = null;
             potRawSet = -1;
             bPult.Text = L.T("Отключить");
             cbPort.Enabled = false;
@@ -690,10 +695,10 @@ public class DriverPanel : FlowLayoutPanel
 
     void OnPult(Pult.Data d)
     {
+        d = d with { Buttons = Pressed(d.Buttons) };   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] нажата — не как в покое
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
         {
-            if (!d.Buttons[i]) btnReady[i] = true;                                            // [ИЗМЕНЕНО 07.12.2026, третья правка]
-            if (d.Buttons[i] && !prevBtn[i] && btnReady[i]) PultButton(btnAction[i]);
+            if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
             else if (!d.Buttons[i] && prevBtn[i] && btnAction[i] == "sound") SoundStop();   // [ИЗМЕНЕНО 07.12.2026, вторая правка] отпустили — звук стоп
         }
         prevBtn = d.Buttons;
@@ -749,11 +754,30 @@ public class DriverPanel : FlowLayoutPanel
         lblPult.ForeColor = Color.DarkGreen;
     }
 
-    /// <summary>[ИЗМЕНЕНО 07.12.2026, третья правка] Кнопка нажата с самого подключения пульта — не срабатывает, подсказка.</summary>
+    /// <summary>[ИЗМЕНЕНО 07.12.2026, четвёртая правка] Нажата ли кнопка: не как в покое (покой — при подключении пульта; дольше 30 с не как в покое —
+    /// покой переучивается).</summary>
+    bool[] Pressed(bool[] raw)
+    {
+        long now = Environment.TickCount64;
+        if (btnRest == null || btnRest.Length != raw.Length) btnRest = (bool[])raw.Clone();
+        var p = new bool[raw.Length];
+        for (int i = 0; i < raw.Length; i++)
+        {
+            p[i] = raw[i] != btnRest[i];
+            if (!p[i] || i >= btnAwayAt.Length) { if (i < btnAwayAt.Length) btnAwayAt[i] = 0; continue; }
+            if (btnAwayAt[i] == 0) btnAwayAt[i] = now;
+            else if (now - btnAwayAt[i] > BtnRelearnMs) { btnRest[i] = raw[i]; btnAwayAt[i] = 0; p[i] = false; }
+        }
+        return p;
+    }
+
+    /// <summary>[ИЗМЕНЕНО 07.12.2026, четвёртая правка] Подсказка: кнопка в покое даёт 1 (подключена к 5V или нормально-замкнутая) — учтено.
+    /// Было (третья правка): «нажата с подключения — не срабатывает».</summary>
     string StuckHint(Pult.Data d)
     {
-        var stuck = d.Buttons.Select((b, i) => b && !btnReady[i] ? "B" + (i + 1) : null).Where(s => s != null).ToList();
-        return stuck.Count == 0 ? "" : "\n" + L.F("{0} нажата с подключения пульта — не срабатывает, пока не отпустят (проверьте кнопку)", string.Join(", ", stuck));
+        if (btnRest == null) return "";
+        var inv = btnRest.Select((b, i) => b && i < 3 ? "B" + (i + 1) : null).Where(s => s != null).ToList();
+        return inv.Count == 0 ? "" : "\n" + L.F("{0}: в покое плата даёт 1 (кнопка к 5V или нормально-замкнутая) — учтено", string.Join(", ", inv));
     }
 
     /// <summary>[ДОБАВЛЕНО 07.12.2026] Рамка вокруг кнопки хода — положение реверсора (только у пульта с энкодерами).</summary>

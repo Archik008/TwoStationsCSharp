@@ -328,6 +328,7 @@
 "{0}: белая — свободен (открыт), мигает — закрывается, красная — закрыт": "{0}: white — clear (open), flashing — closing, red — closed",
 "{0}: бит {1}.{2} уже занят ({3}) — теперь и {4} {5} {6}": "{0}: bit {1}.{2} is already used ({3}) — now also {4} {5} {6}",
 "{0}: блок-участки не фиксируют занятость (неисправность путевых реле). Устраняю.": "{0}: block sections do not detect occupancy (faulty track relays). Repairing.",
+"{0}: в покое плата даёт 1 (кнопка к 5V или нормально-замкнутая) — учтено": "{0}: the board gives 1 at rest (button to 5V or normally closed) — taken into account",
 "{0}: вариант (R)": "{0}: variant (R)",
 "{0}: время отправления «{1}» — нужно ЧЧ:ММ": "{0}: departure time \"{1}\" — HH:MM required",
 "{0}: время прибытия «{1}» — нужно ЧЧ:ММ": "{0}: arrival time \"{1}\" — HH:MM required",
