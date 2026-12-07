@@ -578,6 +578,26 @@ public class TrainSim
         return null;
     }
 
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Светофоры впереди по ходу поезда — до count штук, по тем же шагам топологии, что SignalAhead
+    /// (через стрелки, как стоят сейчас). Для КЛУБ-У (АЛС-ЕН): сколько блок-участков свободно впереди. Кончились
+    /// (упор, уход со схемы, стрелка не по ходу) — сколько нашлось.</summary>
+    public List<RailSignal> SignalsAhead(VirtualTrain t, bool trainOnly, int count, int max = 80)
+    {
+        var list = new List<RailSignal>();
+        var sec = t.Head;
+        var dir = t.Dir;
+        for (int i = 0; sec != null && i < max && list.Count < count; i++)
+        {
+            var step = next(sec, dir);
+            if (step == null) break;
+            if (step.Signal != null && step.Signal.Dir == dir && !(trainOnly && step.Signal.IsShuntOnly)) list.Add(step.Signal);
+            if (step.Exit || step.Buffer || step.Section == null) break;
+            sec = step.Section;
+            dir = step.Dir;
+        }
+        return list;
+    }
+
     /// <summary>Почему поезд не может проехать светофор попутного направления (null — может).
     /// [ИЗМЕНЕНО 20.10.2026] Поездной едет по поездным показаниям, маневровый — только на лунно-белый.</summary>
     static string SignalStop(VirtualTrain t, TrackStep step)

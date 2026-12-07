@@ -25,6 +25,8 @@
 //    • энкодер «Скорость»: CLK — D12, DT — D13, «+» — 5V, GND — GND;
 //    • кнопки — между пином и GND: BTN1 — A1, BTN2 — A2, BTN3 — A0 (подтяжка в плате, резисторы не нужны).
 //
+//  [ИЗМЕНЕНО 07.12.2026, вторая правка] Нажатие и отпускание кнопки — строка СРАЗУ (не ждать 200 мс): звук поезда
+//  по BTN3 начинается без задержки и стихает, как только кнопку отпустили.
 //  Энкодеры читаются по прерыванию смены уровня (PCINT0: D8…D13), поэтому щелчки не теряются, пока плата шлёт
 //  строку. Если энкодер считает не в ту сторону — поставьте REV_INVERT / SPD_INVERT = true. Если щелчок
 //  засчитывается через раз (у энкодеров с двумя состояниями на щелчок) — ENC_HALF = true.
@@ -98,6 +100,7 @@ bool stable[BTN_COUNT];      // принятое состояние: true — н
 bool lastRaw[BTN_COUNT];
 bool latched[BTN_COUNT];     // нажатие с прошлой строки (короткое нажатие не теряется)
 unsigned long lastChange[BTN_COUNT];
+bool sendNow = false;        // [ИЗМЕНЕНО 07.12.2026, вторая правка] кнопку нажали / отпустили — строка сразу
 
 void pollButtons()
 {
@@ -109,6 +112,7 @@ void pollButtons()
     if (now - lastChange[i] < BTN_DEBOUNCE_MS || raw == stable[i]) continue;
     stable[i] = raw;
     if (raw) latched[i] = true;
+    sendNow = true;
   }
 }
 
@@ -165,9 +169,10 @@ void loop()
 {
   pollButtons();
   unsigned long now = millis();
-  if (now - lastReport >= REPORT_MS)
+  if (sendNow || now - lastReport >= REPORT_MS)
   {
     lastReport = now;
+    sendNow = false;
     report();
   }
 }

@@ -126,8 +126,9 @@ public class DriverPanel : FlowLayoutPanel
         gAls.Controls.Add(als);
         gAls.Controls.Add(lblSig);
         // [ИЗМЕНЕНО 03.12.2026, шестая правка] локомотивный светофор — блок КЛУБ-У
-        tips.SetToolTip(als, "КЛУБ-У — локомотивная сигнализация: зелёный, жёлтый, красный с жёлтым, красный, белый (сверху вниз).\n" +
-                             "Повторяет поездной светофор впереди; у маневрового — белый");
+        // [ДОБАВЛЕНО 07.12.2026] + два зелёных АЛС-ЕН сверху
+        tips.SetToolTip(als, "КЛУБ-У: сверху два зелёных АЛС-ЕН, затем зелёный, жёлтый, красный с жёлтым, красный, белый.\n" +
+                             "Жёлтый и зелёный — свободны два блок-участка, жёлтый и два зелёных — три; у маневрового — белый");
         gInfo.Controls.Add(lblNo);   // [ДОБАВЛЕНО 03.12.2026, вторая правка] номер — крупно
         gInfo.Controls.Add(lblSel);
         // [ИЗМЕНЕНО 03.12.2026, шестая правка] тип локомотива; было «Режим:»
@@ -211,8 +212,8 @@ public class DriverPanel : FlowLayoutPanel
         ScaleUi(k);
         int gw = (int)Math.Min(midW, r.Height * CabView.TopPart / 0.52f - 40);   // спидометр — во всю колонку, по высоте строки
         gauge.Size = new Size(gw, (int)(gw * 0.46f));
-        int ah = (int)(r.Height * 0.46f);                                        // КЛУБ-У — «не большой, не маленький»
-        als.Size = new Size((int)(ah * 0.27f), ah);   // [ИЗМЕНЕНО 03.12.2026, шестая правка] выше (0,42 → 0,46): надпись «КЛУБ-У»
+        int ah = (int)(r.Height * 0.56f);                                        // КЛУБ-У — «не большой, не маленький»
+        als.Size = new Size((int)(ah * 0.24f), ah);   // [ДОБАВЛЕНО 07.12.2026] 7 огней (было 5): выше — 0,46 → 0,56, уже — 0,27 → 0,24   // [ИЗМЕНЕНО 03.12.2026, шестая правка] выше (0,42 → 0,46): надпись «КЛУБ-У»
         gAls.FlowDirection = FlowDirection.TopDown;
         int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
         lblSel.MaximumSize = new Size(leftW, 0);
@@ -461,7 +462,9 @@ public class DriverPanel : FlowLayoutPanel
         string ahead = l == null || l.Sig.Length == 0 ? "" : $"{l.Sig} — {L.T(l.Asp)}";
         string light = (l?.Als ?? "") switch
         {
-            "g" => "зелёный", "y" => "жёлтый", "ry" => "красный с жёлтым", "r" => "красный", "w" => "белый", _ => "",
+            "g" => "зелёный", "y" => "жёлтый", "ry" => "красный с жёлтым", "r" => "красный", "w" => "белый",
+            "y1" => "жёлтый и зелёный", "y2" => "жёлтый и два зелёных",   // [ДОБАВЛЕНО 07.12.2026] АЛС-ЕН
+            _ => "",
         };
         if (InCab)   // в кабине — коротко: только светофор впереди
             lblSig.Text = ahead.Length > 0 ? L.F("Впереди: {0}", ahead) : "";
@@ -556,12 +559,16 @@ public class DriverPanel : FlowLayoutPanel
         gPult.Controls.Add(Row(cbPort, bPult));
         // [ДОБАВЛЕНО 07.12.2026] проверить звук поезда без пульта
         var bSound = new Button { Text = "🔊 Звук поезда", AutoSize = true, Margin = new Padding(2) };
-        bSound.Click += (_, _) => PlaySound();
-        tips.SetToolTip(bSound, "Проиграть звук поезда (на пульте — кнопка BTN3). Файл — «sound=» в «пульт.txt»");
+        // [ИЗМЕНЕНО 07.12.2026, вторая правка] звук — пока кнопку держат мышью (было: щелчок — до конца файла)
+        bSound.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) SoundStart(); };
+        bSound.MouseUp += (_, _) => SoundStop();
+        bSound.MouseLeave += (_, _) => { if (Control.MouseButtons == MouseButtons.None) SoundStop(); };
+        tips.SetToolTip(bSound, "Звук поезда, пока кнопка нажата (на пульте — кнопка BTN3). Файл — «sound=» в «пульт.txt»");
         gPult.Controls.Add(bSound);
         gPult.Controls.Add(lblPult);
         gPult.Controls.Add(lblKeys);
         LoadPult();
+        TrainSound.Load(soundPath);   // [ИЗМЕНЕНО 07.12.2026, вторая правка] файл звука — заранее: по кнопке звук сразу
         FillPorts();
         ShowKeys();
         lblPult.Text = L.T("Пульт не подключён.");
@@ -661,6 +668,7 @@ public class DriverPanel : FlowLayoutPanel
         potRawSet = -1;
         slider.Actual = -1;
         encHave = false;   // [ДОБАВЛЕНО 07.12.2026]
+        SoundStop();       // [ИЗМЕНЕНО 07.12.2026, вторая правка] держали кнопку звука — отпустилась вместе с пультом
         ShowRev();
         bPult.Text = L.T("Подключить");
         cbPort.Enabled = true;
@@ -674,6 +682,7 @@ public class DriverPanel : FlowLayoutPanel
     {
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
             if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
+            else if (!d.Buttons[i] && prevBtn[i] && btnAction[i] == "sound") SoundStop();   // [ИЗМЕНЕНО 07.12.2026, вторая правка] отпустили — звук стоп
         prevBtn = d.Buttons;
         if (d.Enc) { OnEncoders(d); return; }   // [ДОБАВЛЕНО 07.12.2026] пульт с энкодерами
         // [ИЗМЕНЕНО 03.12.2026, девятая правка] ручка — скорость: 0…1023 → 0…предел локомотива (шаг 5); ползунок повторяет её. Повернули (сдвиг ≥ 8) —
@@ -736,11 +745,15 @@ public class DriverPanel : FlowLayoutPanel
         frFwd.BackColor = encHave && revPos > 0 ? FrameRev : Color.Transparent;
     }
 
-    /// <summary>[ДОБАВЛЕНО 07.12.2026] Звук поезда (кнопка пульта «sound», «🔊 Звук поезда» в окне).</summary>
-    void PlaySound()
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Звук поезда (кнопка пульта «sound», «🔊 Звук поезда» в окне).
+    /// [ИЗМЕНЕНО 07.12.2026, вторая правка] пока кнопка нажата: нажали — сразу с начала (по кругу), отпустили — стоп (SoundStop). Было: PlaySound —
+    /// файл открывался при каждом нажатии и играл до конца.</summary>
+    void SoundStart()
     {
-        if (TrainSound.Play(soundPath) is { } why) Msg(why, false);
+        if (TrainSound.Start(soundPath) is { } why) Msg(why, false);
     }
+
+    void SoundStop() => TrainSound.Stop();
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;
@@ -769,7 +782,7 @@ public class DriverPanel : FlowLayoutPanel
 
     void PultButton(string action)
     {
-        if (action == "sound") { PlaySound(); return; }   // [ДОБАВЛЕНО 07.12.2026] звук — и без выбранного локомотива
+        if (action == "sound") { SoundStart(); return; }   // [ИЗМЕНЕНО 07.12.2026, вторая правка] до отпускания   // [ДОБАВЛЕНО 07.12.2026] звук — и без выбранного локомотива
         if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
         switch (action)
         {
@@ -779,7 +792,7 @@ public class DriverPanel : FlowLayoutPanel
                 else Send("d_uncouple", ("index", l.Consist.Count - 1));
                 break;
             case "take": Send(l.Driver == Net.Me ? "d_release" : "d_take"); break;
-            case "sound": PlaySound(); break;   // [ДОБАВЛЕНО 07.12.2026]
+            case "sound": SoundStart(); break;   // [ДОБАВЛЕНО 07.12.2026]
             case "stop": Send("d_move", ("dir", "stop")); break;   // [ИЗМЕНЕНО 03.12.2026, девятая правка] было через ход ручки (want)
         }
     }
