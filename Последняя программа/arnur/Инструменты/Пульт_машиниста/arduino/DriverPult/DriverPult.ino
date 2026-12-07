@@ -1,99 +1,133 @@
 // =====================================================================
-//  ПУЛЬТ МАШИНИСТА — прошивка Arduino для программы «Машинист»  [ДОБАВЛЕНО 03.12.2026]
+//  ПУЛЬТ МАШИНИСТА — прошивка Arduino для программы «Машинист»
+//  [ДОБАВЛЕНО 03.12.2026] версия 1 — две ручки-потенциометра и пять кнопок.
+//  [ИЗМЕНЕНО 07.12.2026] версия 2 — под собранный пульт (по рабочему тестовому скетчу Uno_Encoders_Buttons_TEST):
+//  два энкодера и три кнопки. Было: потенциометры на A0 / A1, кнопки на D9…D13.
 //
-//  Плата: Arduino Uno / Nano (ATmega328P). Порт: 9600 бод.
-//  Раз в 200 мс плата шлёт одну строку (её разбирает Исходники\Машинист\Pult.cs):
+//  Плата: Arduino Uno. Порт: 9600 бод. Раз в 200 мс плата шлёт строку (её разбирает Исходники\Машинист\Pult.cs):
 //
-//    POT1(A0): 512 (50%) | POT2(A1): 0 (0%) | Buttons: B1[p10]=0 B2[p11]=1 B3[p12]=0 B4[p13]=0 B5[p9]=0
+//    ENC_REV: 1 | ENC_SPD: -3 | Buttons: B1[A1]=0 B2[A2]=0 B3[A0]=1
 //
-//  Что делает «Машинист» (версия 1.10):
-//    • POT1 (A0) — ручка скорости: 0…1023 → 0…предел локомотива (80 или 120 км/ч); ползунок в окне повторяет её.
-//      Вторую ручку (POT2, A1) можно сделать ручкой скорости строкой «pot=2» в файле «пульт.txt».
-//    • Направление («Назад / Стоп / Вперёд») — кнопками в окне программы, не на пульте.
-//    • Кнопки B1…B5 — действия машиниста, что на какой — файл «пульт.txt» (по умолчанию: B1 — «Прицепить»,
-//      B2 — «Отцепить последний вагон», B3 и B4 — ничего, B5 — «Взять / Отпустить»).
+//    ENC_REV, ENC_SPD — сколько щелчков от включения платы насчитал энкодер (вправо — плюс, влево — минус).
+//    Программа смотрит, на сколько число изменилось с прошлой строки, поэтому щелчки не теряются, даже если
+//    строка пропала.
 //
-//  Подключение:
-//    • Потенциометры 10 кОм: крайние выводы — на 5V и GND, средний — на A0 (POT1) и A1 (POT2).
-//      Второй потенциометр не обязателен (ручка скорости по умолчанию — POT1). Если его нет, A1 лучше соединить
-//      с GND: свободный вход «плавает», POT2 в строке будет скакать (программе это не мешает, но так понятнее).
-//    • Кнопки — между пином и GND (подтяжка внутренняя, INPUT_PULLUP): B1 — D10, B2 — D11, B3 — D12, B4 — D13, B5 — D9.
-//      Нажата — в строке «=1», отпущена — «=0».
-//      D13 на Nano / старых Uno — со светодиодом на плате: внутренняя подтяжка его не пересиливает, и B4 читается
-//      как «нажата» всегда. Тогда — внешний резистор 10 кОм с D13 на 5V или кнопку на другой пин (BTN_PINS ниже).
+//  Что делает «Машинист» (версия 1.12):
+//    • энкодер «Реверс» — реверсор: щелчок вправо — «Вперёд», влево — к «0» (стоп), ещё влево — «Назад»;
+//      кнопки «Назад / Стоп / Вперёд» в окне тоже работают, положение реверсора подсвечено рамкой;
+//    • энкодер «Скорость» — щелчок = ±5 км/ч (0…80 у маневрового CKD6E, 0…120 у поездного ТЭ33А), ползунок в окне
+//      повторяет; подвинули ползунок мышью — энкодер продолжит от нового значения;
+//    • кнопки: BTN1 — «Прицепить», BTN2 — «Отцепить последний вагон», BTN3 — звук поезда (что на какой кнопке —
+//      файл «пульт.txt»).
 //
-//  Короткое нажатие (меньше 200 мс между строками) не теряется: кнопки опрашиваются каждые 5 мс с подавлением
-//  дребезга, и нажатие держится в строке до ближайшей отправки.
+//  Подключение (как в тестовом скетче):
+//    • энкодер «Реверс»:   CLK — D10, DT — D11, «+» — 5V, GND — GND;
+//    • энкодер «Скорость»: CLK — D12, DT — D13, «+» — 5V, GND — GND;
+//    • кнопки — между пином и GND: BTN1 — A1, BTN2 — A2, BTN3 — A0 (подтяжка в плате, резисторы не нужны).
+//
+//  Энкодеры читаются по прерыванию смены уровня (PCINT0: D8…D13), поэтому щелчки не теряются, пока плата шлёт
+//  строку. Если энкодер считает не в ту сторону — поставьте REV_INVERT / SPD_INVERT = true. Если щелчок
+//  засчитывается через раз (у энкодеров с двумя состояниями на щелчок) — ENC_HALF = true.
 // =====================================================================
 
-const uint8_t POT1_PIN = A0;
-const uint8_t POT2_PIN = A1;
+const uint8_t REV_CLK = 10;   // PB2
+const uint8_t REV_DT  = 11;   // PB3
+const uint8_t SPD_CLK = 12;   // PB4
+const uint8_t SPD_DT  = 13;   // PB5
 
-const uint8_t BTN_COUNT = 5;
-const uint8_t BTN_PINS[BTN_COUNT] = {10, 11, 12, 13, 9};   // B1, B2, B3, B4, B5
+const bool REV_INVERT = false;   // реверс считает наоборот — true
+const bool SPD_INVERT = false;   // скорость считает наоборот — true
+const bool ENC_HALF   = false;   // щелчок засчитывается через раз — true
 
-const unsigned long REPORT_MS = 200;   // как часто слать строку (программа считает пульт «замолчавшим» через 3 с)
-const unsigned long SCAN_MS = 5;       // опрос кнопок
-const uint8_t DEBOUNCE_SCANS = 4;      // столько опросов подряд (≈20 мс) — и состояние кнопки принято
+const uint8_t BTN_COUNT = 3;
+const uint8_t BTN_PINS[BTN_COUNT] = {A1, A2, A0};             // BTN1, BTN2, BTN3
+const char *const BTN_NAMES[BTN_COUNT] = {"A1", "A2", "A0"};   // для строки: B1[A1]=…
 
-bool stable[BTN_COUNT];      // принятое состояние: true — нажата
-bool latched[BTN_COUNT];     // нажатие с прошлой отправки (короткое нажатие не теряется)
-uint8_t sameCount[BTN_COUNT];
-bool lastRaw[BTN_COUNT];
+const unsigned long REPORT_MS = 200;      // строка — раз в 200 мс (программа считает пульт «замолчавшим» через 3 с)
+const unsigned long BTN_DEBOUNCE_MS = 40; // как в тестовом скетче
 
-unsigned long lastScan = 0, lastReport = 0;
-
-/// Ручка: среднее из 8 замеров — показание не дрожит.
-int readPot(uint8_t pin)
+// ---------------- энкодеры (прерывание) ----------------
+struct Enc
 {
-  long sum = 0;
-  for (uint8_t i = 0; i < 8; i++) sum += analogRead(pin);
-  return (int)(sum / 8);
-}
+  uint8_t clkBit, dtBit;   // биты порта B
+  uint8_t prev;            // прошлое состояние (CLK, DT)
+  int8_t acc;              // шаги внутри щелчка
+  volatile long clicks;    // щелчков от включения
+  bool invert;
+};
 
-void scanButtons()
+Enc encRev = { 2, 3, 0, 0, 0, REV_INVERT };
+Enc encSpd = { 4, 5, 0, 0, 0, SPD_INVERT };
+
+// та же таблица, что в тестовом скетче: шаг квадратуры по (прошлое, сейчас)
+const int8_t QDEC[16] = { 0, -1, 1, 0,  1, 0, 0, -1,  -1, 0, 0, 1,  0, 1, -1, 0 };
+
+inline void stepEnc(Enc &e, uint8_t pinb)
 {
-  for (uint8_t i = 0; i < BTN_COUNT; i++)
+  uint8_t cur = (((pinb >> e.clkBit) & 1) << 1) | ((pinb >> e.dtBit) & 1);
+  if (cur == e.prev) return;
+  e.acc += QDEC[(e.prev << 2) | cur];
+  e.prev = cur;
+  // щелчок засчитываем в положении покоя (оба вывода HIGH; при ENC_HALF — и оба LOW), если набралось ≥ 2 шагов
+  // в одну сторону: дребезг туда-сюда щелчка не даёт
+  if (cur == 0b11 || (ENC_HALF && cur == 0b00))
   {
-    bool raw = digitalRead(BTN_PINS[i]) == LOW;   // INPUT_PULLUP: нажата — LOW
-    if (raw == lastRaw[i])
-    {
-      if (sameCount[i] < DEBOUNCE_SCANS) sameCount[i]++;
-    }
-    else
-    {
-      sameCount[i] = 0;
-      lastRaw[i] = raw;
-    }
-    if (sameCount[i] >= DEBOUNCE_SCANS && stable[i] != raw)
-    {
-      stable[i] = raw;
-      if (raw) latched[i] = true;
-    }
+    if (e.acc >= 2) e.clicks += e.invert ? -1 : 1;
+    else if (e.acc <= -2) e.clicks += e.invert ? 1 : -1;
+    e.acc = 0;
   }
 }
 
-void printPot(const char *name, int value)
+ISR(PCINT0_vect)
 {
-  Serial.print(name);
-  Serial.print(value);
-  Serial.print(F(" ("));
-  Serial.print((long)value * 100 / 1023);
-  Serial.print(F("%)"));
+  uint8_t pinb = PINB;
+  stepEnc(encRev, pinb);
+  stepEnc(encSpd, pinb);
 }
+
+long readClicks(Enc &e)
+{
+  noInterrupts();
+  long v = e.clicks;
+  interrupts();
+  return v;
+}
+
+// ---------------- кнопки ----------------
+bool stable[BTN_COUNT];      // принятое состояние: true — нажата
+bool lastRaw[BTN_COUNT];
+bool latched[BTN_COUNT];     // нажатие с прошлой строки (короткое нажатие не теряется)
+unsigned long lastChange[BTN_COUNT];
+
+void pollButtons()
+{
+  unsigned long now = millis();
+  for (uint8_t i = 0; i < BTN_COUNT; i++)
+  {
+    bool raw = digitalRead(BTN_PINS[i]) == LOW;   // INPUT_PULLUP: нажата — LOW
+    if (raw != lastRaw[i]) { lastRaw[i] = raw; lastChange[i] = now; }
+    if (now - lastChange[i] < BTN_DEBOUNCE_MS || raw == stable[i]) continue;
+    stable[i] = raw;
+    if (raw) latched[i] = true;
+  }
+}
+
+// ---------------- строка ----------------
+unsigned long lastReport = 0;
 
 void report()
 {
-  printPot("POT1(A0): ", readPot(POT1_PIN));
-  Serial.print(F(" | "));
-  printPot("POT2(A1): ", readPot(POT2_PIN));
+  Serial.print(F("ENC_REV: "));
+  Serial.print(readClicks(encRev));
+  Serial.print(F(" | ENC_SPD: "));
+  Serial.print(readClicks(encSpd));
   Serial.print(F(" | Buttons:"));
   for (uint8_t i = 0; i < BTN_COUNT; i++)
   {
     Serial.print(F(" B"));
     Serial.print(i + 1);
-    Serial.print(F("[p"));
-    Serial.print(BTN_PINS[i]);
+    Serial.print('[');
+    Serial.print(BTN_NAMES[i]);
     Serial.print(F("]="));
     Serial.print(stable[i] || latched[i] ? 1 : 0);
     latched[i] = false;
@@ -103,27 +137,34 @@ void report()
 
 void setup()
 {
-  Serial.begin(9600);
-  pinMode(POT1_PIN, INPUT);
-  pinMode(POT2_PIN, INPUT);
+  pinMode(REV_CLK, INPUT_PULLUP);
+  pinMode(REV_DT, INPUT_PULLUP);
+  pinMode(SPD_CLK, INPUT_PULLUP);
+  pinMode(SPD_DT, INPUT_PULLUP);
   for (uint8_t i = 0; i < BTN_COUNT; i++)
   {
     pinMode(BTN_PINS[i], INPUT_PULLUP);
-    stable[i] = latched[i] = lastRaw[i] = false;
-    sameCount[i] = 0;
+    stable[i] = lastRaw[i] = digitalRead(BTN_PINS[i]) == LOW;
+    latched[i] = false;
+    lastChange[i] = 0;
   }
-  // приветствие: программа его пропускает (в строке нет POT1), в мониторе порта видно, что прошивка та
-  Serial.print(F("DriverPult v1: POT1=A0 POT2=A1 B1..B5=D10,D11,D12,D13,D9, 9600\n"));
+  uint8_t pinb = PINB;
+  encRev.prev = (((pinb >> encRev.clkBit) & 1) << 1) | ((pinb >> encRev.dtBit) & 1);
+  encSpd.prev = (((pinb >> encSpd.clkBit) & 1) << 1) | ((pinb >> encSpd.dtBit) & 1);
+  // прерывание по смене уровня на D10…D13 (PCINT2…PCINT5)
+  PCMSK0 |= _BV(PCINT2) | _BV(PCINT3) | _BV(PCINT4) | _BV(PCINT5);
+  PCIFR = _BV(PCIF0);
+  PCICR |= _BV(PCIE0);
+
+  Serial.begin(9600);
+  // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
+  Serial.print(F("DriverPult v2: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 9600\n"));
 }
 
 void loop()
 {
+  pollButtons();
   unsigned long now = millis();
-  if (now - lastScan >= SCAN_MS)
-  {
-    lastScan = now;
-    scanButtons();
-  }
   if (now - lastReport >= REPORT_MS)
   {
     lastReport = now;

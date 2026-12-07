@@ -37,6 +37,11 @@ namespace DriverApp;
 //  скорость: 0…1023 → 0…предел, ползунок окна повторяет её (подвинули ползунок мышью — действует, пока ручку не
 //  повернут). Без пульта — ползунок мышью. Какая ручка — POT1 (по умолчанию) или POT2: «pot=2» в «пульт.txt».
 //  Было: POT1 — назад / стоп / вперёд (5 диапазонов, рамки вокруг кнопок хода), POT2 — скорость с пределом-ползунком.
+//  [ДОБАВЛЕНО 07.12.2026] Пульт с энкодерами (скетч DriverPult v2, Инструменты\Пульт_машиниста): энкодер «Реверс» — реверсор
+//  (назад / 0 / вперёд; кнопки окна тоже, положение — рамкой вокруг кнопки), энкодер «Скорость» — щелчок ±5 км/ч
+//  (ползунок повторяет; мышью — энкодер продолжит от нового). Кнопки: BTN1 — «Прицепить», BTN2 — «Отцепить
+//  последний вагон», BTN3 — звук поезда (TrainSound, mp3: «sound=» в «пульт.txt», по умолчанию
+//  Звуки\звук_поезда.mp3 рядом с Driver.exe). В окне — «🔊 Звук поезда» (проверить звук без пульта).
 //  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Скорость — от 0 (было от 5): 0 — локомотив стоит, ход не сбрасывается
 //  (станция: DriveKmh = −1 → в списке kmh = −1, здесь — 0, LocoKmh).
 //  [ИЗМЕНЕНО 03.12.2026, шестая правка] «Режим» → «Тип локомотива»: маневровый — тепловоз CKD6E, до 80 км/ч, поездной —
@@ -324,6 +329,12 @@ public class DriverPanel : FlowLayoutPanel
         var d = new Dictionary<string, object> { ["kind"] = kind, ["train"] = l.N, ["tag"] = "d" + (++seq) };
         foreach (var (k, v) in args) d.TryAdd(k, v);   // [ИЗМЕНЕНО 02.12.2026] было d[k] = v — («kind», «freight») затирал команду d_add
         DispatchLink.SendEvent(l.Station, d);
+        // [ДОБАВЛЕНО 07.12.2026] кнопки окна «Назад / Стоп / Вперёд» переводят и реверсор пульта
+        if (kind == "d_move" && d.TryGetValue("dir", out var dv) && dv is string dir)
+        {
+            revPos = dir == "fwd" ? 1 : dir == "back" ? -1 : 0;
+            ShowRev();
+        }
     }
 
     void OnEvent(string from, JsonElement d)
@@ -488,11 +499,16 @@ public class DriverPanel : FlowLayoutPanel
         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без add_freight, add_passenger, remove (вагоны машинист не добавляет; в «пульт.txt» они пропускаются)
         ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон",
         ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
+        ["sound"] = "Звук поезда",   // [ДОБАВЛЕНО 07.12.2026]
     };
-    readonly string[] btnAction = { "couple", "uncouple", "none", "none", "take" };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было couple, uncouple, add_freight, remove, take; [ИЗМЕНЕНО 03.12.2026, восьмая правка] B3 — ничего (было «Стоп»)
+    // [ДОБАВЛЕНО 07.12.2026] под пульт с тремя кнопками: BTN1 — прицепить, BTN2 — отцепить, BTN3 — звук поезда
+    readonly string[] btnAction = { "couple", "uncouple", "sound", "none", "none" };
+    // было { "couple", "uncouple", "none", "none", "take" }   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] было couple, uncouple, add_freight, remove, take; [ИЗМЕНЕНО 03.12.2026, восьмая правка] B3 — ничего (было «Стоп»)
     // [ДОБАВЛЕНО 02.12.2026] рамки вокруг «Назад / Стоп / Вперёд»: какой режим сейчас задаёт ручка пульта
     Panel frBack, frStop, frFwd;
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] рамки остались только местом вокруг кнопок: ручка больше не задаёт ход (ShowHandle убран)
+    // [ДОБАВЛЕНО 07.12.2026] рамка снова показывает положение реверсора — у пульта с энкодерами (ShowRev)
+    static readonly Color FrameRev = Color.FromArgb(255, 170, 0);
 
     static Panel Frame(Control c)
     {
@@ -518,6 +534,14 @@ public class DriverPanel : FlowLayoutPanel
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] какая ручка — скорость (1 — POT1, 2 — POT2; «pot=» в «пульт.txt») и показание, при котором ползунок
     // ставили последний раз (зазор 8 — чтобы дрожание ручки не дёргало скорость); было pot2First
     int potNo = 1, potRawSet = -1;
+    // [ДОБАВЛЕНО 07.12.2026] энкодеры: прошлые щелчки (разница — сколько повернули), есть ли они, положение реверсора (−1 / 0 / 1)
+    long encRev, encSpd;
+    bool encHave;
+    int revPos;
+    string soundPath = TrainSound.DefaultPath;   // [ДОБАВЛЕНО 07.12.2026] «sound=» в «пульт.txt»
+    // [ДОБАВЛЕНО 07.12.2026] раскладка кнопок в «пульт.txt»: 2 — под пульт с энкодерами (BTN3 — звук). Файл без «layout=2»
+    // (прошлые раскладки) — кнопки по умолчанию, порт и pot= сохраняются
+    const int PultLayout = 2;
     static string PultFile => Path.Combine(Settings.Dir, "пульт.txt");
 
     void AddPultUi()
@@ -530,6 +554,11 @@ public class DriverPanel : FlowLayoutPanel
         tips.SetToolTip(bPult, "Подключить пульт: ручка — скорость (ползунок повторяет её), кнопки — действия машиниста.\n" +
                                "Направление — кнопками «Вперёд / Назад» в окне. Команды идут выбранному в списке локомотиву");
         gPult.Controls.Add(Row(cbPort, bPult));
+        // [ДОБАВЛЕНО 07.12.2026] проверить звук поезда без пульта
+        var bSound = new Button { Text = "🔊 Звук поезда", AutoSize = true, Margin = new Padding(2) };
+        bSound.Click += (_, _) => PlaySound();
+        tips.SetToolTip(bSound, "Проиграть звук поезда (на пульте — кнопка BTN3). Файл — «sound=» в «пульт.txt»");
+        gPult.Controls.Add(bSound);
         gPult.Controls.Add(lblPult);
         gPult.Controls.Add(lblKeys);
         LoadPult();
@@ -553,14 +582,17 @@ public class DriverPanel : FlowLayoutPanel
         try
         {
             if (!File.Exists(PultFile)) { SavePult(); return; }   // раскладка кнопок по умолчанию — чтобы было что править
-            foreach (var line in File.ReadAllLines(PultFile))
+            var all = File.ReadAllLines(PultFile);
+            bool layoutOk = all.Any(x => x.Replace(" ", "") == $"layout={PultLayout}");   // [ДОБАВЛЕНО 07.12.2026]
+            foreach (var line in all)
             {
                 int i = line.IndexOf('=');
                 if (i <= 0 || line.TrimStart().StartsWith("#")) continue;
                 var (k, v) = (line[..i].Trim().ToLowerInvariant(), line[(i + 1)..].Trim());
                 if (k == "port") savedPort = v;
                 else if (k == "pot" && v is "1" or "2") potNo = v[0] - '0';   // [ИЗМЕНЕНО 03.12.2026, девятая правка]
-                else if (k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
+                else if (k == "sound" && v.Length > 0) soundPath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 07.12.2026]
+                else if (layoutOk && k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
             }
         }
         catch { }
@@ -578,6 +610,10 @@ public class DriverPanel : FlowLayoutPanel
                 "port=" + savedPort,
                 "# [ИЗМЕНЕНО 03.12.2026, девятая правка] какая ручка — скорость: 1 — POT1 (A0), 2 — POT2 (A1). Направление — кнопками в окне",
                 "pot=" + potNo,
+                "# [ДОБАВЛЕНО 07.12.2026] звук поезда (кнопка с действием sound): mp3; путь от папки Driver.exe или полный",
+                "sound=" + (soundPath.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(AppContext.BaseDirectory, soundPath) : soundPath),
+                "# [ДОБАВЛЕНО 07.12.2026] раскладка кнопок (2 — пульт с энкодерами: BTN1 B1, BTN2 B2, BTN3 B3); не менять",
+                "layout=" + PultLayout,
             };
             for (int i = 0; i < btnAction.Length; i++) lines.Add($"b{i + 1}={btnAction[i]}");
             File.WriteAllLines(PultFile, lines);
@@ -586,8 +622,9 @@ public class DriverPanel : FlowLayoutPanel
     }
 
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] было «Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).»
-    void ShowKeys() => lblKeys.Text = L.F("Ручка POT{0} — скорость (ползунок повторяет её); направление — кнопками «Назад / Стоп / Вперёд».", potNo) + "\n" +
-        string.Join("  ", btnAction.Select((a, i) => $"B{i + 1}: {L.T(Actions[a])}"));
+    // [ДОБАВЛЕНО 07.12.2026] и для пульта с энкодерами; кнопки — только назначенные (было: все пять)
+    void ShowKeys() => lblKeys.Text = L.T("Энкодер «Реверс» — назад / 0 / вперёд, энкодер «Скорость» — ±5 км/ч за щелчок (ползунок повторяет). Пульт с ручками: ручка — скорость.") + "\n" +
+        string.Join("  ", btnAction.Select((a, i) => a == "none" ? null : $"B{i + 1}: {L.T(Actions[a])}").Where(s => s != null));
 
     void PultOn(string name)
     {
@@ -623,6 +660,8 @@ public class DriverPanel : FlowLayoutPanel
         potHave = false;
         potRawSet = -1;
         slider.Actual = -1;
+        encHave = false;   // [ДОБАВЛЕНО 07.12.2026]
+        ShowRev();
         bPult.Text = L.T("Подключить");
         cbPort.Enabled = true;
         lblPult.Text = L.T(why);
@@ -636,6 +675,7 @@ public class DriverPanel : FlowLayoutPanel
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
             if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
         prevBtn = d.Buttons;
+        if (d.Enc) { OnEncoders(d); return; }   // [ДОБАВЛЕНО 07.12.2026] пульт с энкодерами
         // [ИЗМЕНЕНО 03.12.2026, девятая правка] ручка — скорость: 0…1023 → 0…предел локомотива (шаг 5); ползунок повторяет её. Повернули (сдвиг ≥ 8) —
         // ползунок встаёт за ручкой и скорость уходит станции; подвинули ползунок мышью — действует, пока ручку не повернут
         int raw = potNo == 2 ? d.Pot2 : d.Pot1;
@@ -655,6 +695,51 @@ public class DriverPanel : FlowLayoutPanel
                                  : L.F("Ручки POT{0} в данных платы нет — скорость ползунком", potNo)) + "\n" +
                        L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—");
         lblPult.ForeColor = Color.DarkGreen;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Пульт с энкодерами: «Скорость» — щелчок ±5 км/ч (ползунок, станции — как от мыши), «Реверс» —
+    /// реверсор назад / 0 / вперёд (за один раз — не дальше соседнего положения на щелчок).</summary>
+    void OnEncoders(Pult.Data d)
+    {
+        if (!encHave)   // первая строка: от неё считаем
+        {
+            (encRev, encSpd, encHave, potHave) = (d.Rev, d.Spd, true, true);
+            ShowRev();
+        }
+        long ds = d.Spd - encSpd, dr = d.Rev - encRev;
+        (encRev, encSpd) = (d.Rev, d.Spd);
+        if (ds != 0 && !slider.Dragging)
+            slider.Value = (int)Math.Clamp(slider.Value + ds * SpeedSlider.Step, SpeedSlider.Min, slider.Max);
+        SendPotSpeed();
+        if (dr != 0)
+        {
+            int to = Math.Clamp(revPos + (int)Math.Clamp(dr, -2, 2), -1, 1);
+            if (to != revPos)
+            {
+                revPos = to;
+                Send("d_move", ("dir", to > 0 ? "fwd" : to < 0 ? "back" : "stop"));
+                ShowRev();
+            }
+        }
+        var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
+        lblPult.Text = L.F("Реверс: {0} · скорость {1} км/ч", L.T(revPos > 0 ? "вперёд" : revPos < 0 ? "назад" : "0"), slider.Value) + "\n" +
+                       L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—");
+        lblPult.ForeColor = Color.DarkGreen;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Рамка вокруг кнопки хода — положение реверсора (только у пульта с энкодерами).</summary>
+    void ShowRev()
+    {
+        if (frBack == null) return;
+        frBack.BackColor = encHave && revPos < 0 ? FrameRev : Color.Transparent;
+        frStop.BackColor = encHave && revPos == 0 ? FrameRev : Color.Transparent;
+        frFwd.BackColor = encHave && revPos > 0 ? FrameRev : Color.Transparent;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Звук поезда (кнопка пульта «sound», «🔊 Звук поезда» в окне).</summary>
+    void PlaySound()
+    {
+        if (TrainSound.Play(soundPath) is { } why) Msg(why, false);
     }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
@@ -684,6 +769,7 @@ public class DriverPanel : FlowLayoutPanel
 
     void PultButton(string action)
     {
+        if (action == "sound") { PlaySound(); return; }   // [ДОБАВЛЕНО 07.12.2026] звук — и без выбранного локомотива
         if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
         switch (action)
         {
@@ -693,6 +779,7 @@ public class DriverPanel : FlowLayoutPanel
                 else Send("d_uncouple", ("index", l.Consist.Count - 1));
                 break;
             case "take": Send(l.Driver == Net.Me ? "d_release" : "d_take"); break;
+            case "sound": PlaySound(); break;   // [ДОБАВЛЕНО 07.12.2026]
             case "stop": Send("d_move", ("dir", "stop")); break;   // [ИЗМЕНЕНО 03.12.2026, девятая правка] было через ход ручки (want)
         }
     }

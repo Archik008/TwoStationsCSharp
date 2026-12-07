@@ -9,6 +9,10 @@ namespace DriverApp;
 //  (подключение и как прошить — Инструменты\Пульт_машиниста\ЧИТАЙ_МЕНЯ.txt).
 //  Плата раз в 200 мс шлёт по COM-порту (9600 бод) строку:
 //    POT1(A0): 512 (50%) | POT2(A1): 0 (0%) | Buttons: B1[p10]=0 B2[p11]=1 B3[p12]=0 B4[p13]=0 B5[p9]=0
+//  [ДОБАВЛЕНО 07.12.2026] Пульт с ЭНКОДЕРАМИ (скетч DriverPult v2): строка
+//    ENC_REV: 1 | ENC_SPD: -3 | Buttons: B1[A1]=0 B2[A2]=0 B3[A0]=1
+//  ENC_REV / ENC_SPD — щелчки энкодеров «Реверс» и «Скорость» от включения платы (Data.Enc, Rev, Spd); программа
+//  смотрит разницу с прошлой строкой (DriverPanel.OnPult). Строка с потенциометрами (POT1 …) — как раньше.
 //  [ИЗМЕНЕНО 03.12.2026, девятая правка] Ручка (POT1, или POT2 — «pot=2» в «пульт.txt») — СКОРОСТЬ: 0…1023 → 0…предел локомотива, ползунок окна
 //  повторяет её (DriverPanel.OnPult). Направление — кнопками «Назад / Стоп / Вперёд» в окне.
 //  Было: POT1 делилась на 5 диапазонов (назад, —, стоп, —, вперёд) и задавала направление (Zone остался — не используется).
@@ -20,11 +24,15 @@ namespace DriverApp;
 public sealed class Pult : IDisposable
 {
     public const int Baud = 9600;
-    public record Data(int Pot1, int Pot2, bool[] Buttons);
+    /// <summary>Pot1, Pot2 — потенциометры (−1 — нет). [ДОБАВЛЕНО 07.12.2026] Enc — плата с энкодерами: Rev, Spd — их щелчки.</summary>
+    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0);
 
     static readonly Regex rxPot1 = new(@"POT1\s*\(A0\)\s*:\s*(\d+)", RegexOptions.Compiled);
     static readonly Regex rxPot2 = new(@"POT2\s*\(A1\)\s*:\s*(\d+)", RegexOptions.Compiled);
-    static readonly Regex rxBtn = new(@"B(\d+)\s*\[p\d+\]\s*=\s*([01])", RegexOptions.Compiled);
+    // [ДОБАВЛЕНО 07.12.2026] в скобках — любой пин: [p10] (потенциометры) или [A1] (энкодеры); было только [p…]
+    static readonly Regex rxBtn = new(@"B(\d+)\s*\[[^\]]*\]\s*=\s*([01])", RegexOptions.Compiled);
+    static readonly Regex rxRev = new(@"ENC_REV\s*:\s*(-?\d+)", RegexOptions.Compiled);   // [ДОБАВЛЕНО 07.12.2026]
+    static readonly Regex rxSpd = new(@"ENC_SPD\s*:\s*(-?\d+)", RegexOptions.Compiled);
 
     readonly SerialPort port;
     readonly SynchronizationContext ui;
@@ -54,7 +62,9 @@ public sealed class Pult : IDisposable
     public static Data Parse(string line)
     {
         var m1 = rxPot1.Match(line);
-        if (!m1.Success) return null;
+        var mr = rxRev.Match(line);
+        var ms = rxSpd.Match(line);
+        if (!m1.Success && !(mr.Success && ms.Success)) return null;
         var m2 = rxPot2.Match(line);
         var btn = new bool[5];
         foreach (Match b in rxBtn.Matches(line))
@@ -62,6 +72,8 @@ public sealed class Pult : IDisposable
             int i = int.Parse(b.Groups[1].Value) - 1;
             if (i >= 0 && i < btn.Length) btn[i] = b.Groups[2].Value == "1";
         }
+        // [ДОБАВЛЕНО 07.12.2026] плата с энкодерами
+        if (!m1.Success) return new Data(-1, -1, btn, true, long.Parse(mr.Groups[1].Value), long.Parse(ms.Groups[1].Value));
         return new Data(int.Parse(m1.Groups[1].Value), m2.Success ? int.Parse(m2.Groups[1].Value) : -1, btn);   // [ИЗМЕНЕНО 03.12.2026, восьмая правка] −1 — POT2 нет
     }
 
