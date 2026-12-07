@@ -560,7 +560,7 @@ public class DriverPanel : FlowLayoutPanel
         gPult.Controls.Add(new Label { Text = "Пульт (Arduino):", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 10, 3, 2) });
         bPult.Click += (_, _) => { if (pult != null) PultOff("пульт отключён"); else PultOn(cbPort.SelectedItem as string); };
         cbPort.DropDown += (_, _) => FillPorts();
-        tips.SetToolTip(cbPort, "COM-порт платы Arduino с пультом (9600 бод)");
+        tips.SetToolTip(cbPort, "COM-порт платы Arduino с пультом (скорость порта — сама: 115200 или 9600)");   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка]
         // [ИЗМЕНЕНО 03.12.2026, девятая правка] было: «ручка контроллера — назад / стоп / вперёд»
         tips.SetToolTip(bPult, "Подключить пульт: ручка — скорость (ползунок повторяет её), кнопки — действия машиниста.\n" +
                                "Направление — кнопками «Вперёд / Назад» в окне. Команды идут выбранному в списке локомотиву");
@@ -733,20 +733,19 @@ public class DriverPanel : FlowLayoutPanel
             (encRev, encSpd, encHave, potHave) = (d.Rev, d.Spd, true, true);
             ShowRev();
         }
-        long ds = d.Spd - encSpd, dr = d.Rev - encRev;
+        long ds = d.Spd - encSpd;
+        // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] ENC_REV (скетч v3) — положение рычага −1 / 0 / 1: рычаг сменил положение — ход (было: щелчки, ±1 за
+        // щелчок от прошлого — на нейтрали набегало −3 или 1)
+        int lever = Math.Sign(d.Rev), was = Math.Sign(encRev);
         (encRev, encSpd) = (d.Rev, d.Spd);
         if (ds != 0 && !slider.Dragging)
             slider.Value = (int)Math.Clamp(slider.Value + ds * SpeedSlider.Step, SpeedSlider.Min, slider.Max);
         SendPotSpeed();
-        if (dr != 0)
+        if (lever != was)
         {
-            int to = Math.Clamp(revPos + (int)Math.Clamp(dr, -2, 2), -1, 1);
-            if (to != revPos)
-            {
-                revPos = to;
-                Send("d_move", ("dir", to > 0 ? "fwd" : to < 0 ? "back" : "stop"));
-                ShowRev();
-            }
+            revPos = lever;
+            Send("d_move", ("dir", lever > 0 ? "fwd" : lever < 0 ? "back" : "stop"));
+            ShowRev();
         }
         var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
         lblPult.Text = L.F("Реверс: {0} · скорость {1} км/ч", L.T(revPos > 0 ? "вперёд" : revPos < 0 ? "назад" : "0"), slider.Value) + "\n" +

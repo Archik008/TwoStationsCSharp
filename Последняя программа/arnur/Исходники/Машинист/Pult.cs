@@ -13,6 +13,8 @@ namespace DriverApp;
 //    ENC_REV: 1 | ENC_SPD: -3 | Buttons: B1[A1]=0 B2[A2]=0 B3[A0]=1
 //  ENC_REV / ENC_SPD — щелчки энкодеров «Реверс» и «Скорость» от включения платы (Data.Enc, Rev, Spd); программа
 //  смотрит разницу с прошлой строкой (DriverPanel.OnPult). Строка с потенциометрами (POT1 …) — как раньше.
+//  [ИЗМЕНЕНО 07.12.2026, четвёртая правка] Скорость порта подбирается сама: 115200 бод (скетч v3 — строка идёт ~5 мс вместо ~60), нет данных 3 с —
+//  9600 (скетчи v1, v2), и так по кругу. ENC_REV у скетча v3 — положение рычага (−1 / 0 / 1), не щелчки.
 //  [ИЗМЕНЕНО 03.12.2026, девятая правка] Ручка (POT1, или POT2 — «pot=2» в «пульт.txt») — СКОРОСТЬ: 0…1023 → 0…предел локомотива, ползунок окна
 //  повторяет её (DriverPanel.OnPult). Направление — кнопками «Назад / Стоп / Вперёд» в окне.
 //  Было: POT1 делилась на 5 диапазонов (назад, —, стоп, —, вперёд) и задавала направление (Zone остался — не используется).
@@ -23,7 +25,10 @@ namespace DriverApp;
 
 public sealed class Pult : IDisposable
 {
-    public const int Baud = 9600;
+    public const int Baud = 9600;   // скетчи v1, v2
+    /// <summary>[ИЗМЕНЕНО 07.12.2026, четвёртая правка] Скорости порта по очереди: скетч v3 — 115200, прежние — 9600.</summary>
+    public static readonly int[] Bauds = { 115200, 9600 };
+    const int BaudTryMs = 3000;   // плата после открытия порта перезагружается (~1,5 с) — ждём дольше
     /// <summary>Pot1, Pot2 — потенциометры (−1 — нет). [ДОБАВЛЕНО 07.12.2026] Enc — плата с энкодерами: Rev, Spd — их щелчки.</summary>
     public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0);
 
@@ -49,7 +54,7 @@ public sealed class Pult : IDisposable
     public Pult(string portName)
     {
         ui = SynchronizationContext.Current ?? new SynchronizationContext();
-        port = new SerialPort(portName, Baud) { NewLine = "\n", ReadTimeout = 1000, DtrEnable = true };
+        port = new SerialPort(portName, Bauds[0]) { NewLine = "\n", ReadTimeout = 500, DtrEnable = true };   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] было Baud
         port.Open();
         reader = new Thread(Loop) { IsBackground = true, Name = "Pult " + portName };
         reader.Start();
@@ -77,10 +82,22 @@ public sealed class Pult : IDisposable
         return new Data(int.Parse(m1.Groups[1].Value), m2.Success ? int.Parse(m2.Groups[1].Value) : -1, btn);   // [ИЗМЕНЕНО 03.12.2026, восьмая правка] −1 — POT2 нет
     }
 
+    /// <summary>[ИЗМЕНЕНО 07.12.2026, четвёртая правка] На какой скорости порта сейчас читаем.</summary>
+    public int CurrentBaud => port.BaudRate;
+
     void Loop()
     {
+        int bi = 0;
+        var tryFrom = DateTime.Now;
         while (!stop)
         {
+            // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] нет данных на этой скорости — следующая
+            if ((DateTime.Now - (LastAt > tryFrom ? LastAt : tryFrom)).TotalMilliseconds > BaudTryMs)
+            {
+                bi = (bi + 1) % Bauds.Length;
+                try { port.BaudRate = Bauds[bi]; port.DiscardInBuffer(); } catch { }
+                tryFrom = DateTime.Now;
+            }
             string line;
             try { line = port.ReadLine(); }
             catch (TimeoutException) { continue; }

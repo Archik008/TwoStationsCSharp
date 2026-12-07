@@ -1,5 +1,6 @@
-using System.Media;
+using NAudio.CoreAudioApi;
 using NAudio.Wave;
+using NAudio.Wave.SampleProviders;
 
 namespace DriverApp;
 
@@ -8,46 +9,65 @@ namespace DriverApp;
 //  Кнопка пульта (по умолчанию BTN3, действие «sound» в «пульт.txt») или «🔊 Звук поезда» в окне — звук, ПОКА
 //  кнопка нажата: нажали — сразу, держат — звучит, отпустили — стих. Файл — «пульт.txt», строка sound=…; по
 //  умолчанию Звуки\звук_поезда.mp3 рядом с Driver.exe (mp3 или wav).
-//  [ИЗМЕНЕНО 07.12.2026, третья правка] Было: системный проигрыватель Windows (MCI) — файл держался на паузе без
-//  громкости; если пауза или громкость на компьютере не срабатывали, звук играл постоянно, и начало файла
-//  (нарастание ~0,6 с) звучало как задержка. Теперь файл РАСКОДИРУЕТСЯ один раз (NAudio) в память, и играет готовый
-//  звук (SoundPlayer — как звонок взреза станций): старт и стоп сразу, без пауз и громкости.
-//    • тихое начало отрезается: звук начинается там, где громкость дошла до половины обычной для файла
-//      («sound_from=» в «пульт.txt»: auto — так, число — с этой секунды);
-//    • держат дольше — повторяется громкая часть (без затихания в конце), стык — с плавным переходом 50 мс.
+//  [ИЗМЕНЕНО 07.12.2026, третья правка] файл раскодируется один раз (NAudio) в память; тихое начало отрезается
+//  («sound_from=» в «пульт.txt»: auto или секунды); держат дольше — повторяется громкая часть, стык — плавный 50 мс.
+//  [ИЗМЕНЕНО 07.12.2026, четвёртая правка] Задержка при нажатии 100…200 мс: SoundPlayer при каждом нажатии заново
+//  открывал звуковое устройство. Теперь звуковой выход (WASAPI, буфер 20 мс; нет — WaveOut 50 мс) открыт ВСЁ
+//  ВРЕМЯ и играет тишину; нажали — тот же поток сразу переключается на звук с начала, отпустили — на тишину.
+//  Звук заранее пересчитан под частоту и число каналов устройства (без пересчёта на ходу). Края — плавные 3 мс
+//  (без щелчка).
 // =====================================================================
 
 public static class TrainSound
 {
-    static SoundPlayer player;
-    static MemoryStream wav;
-    static string loaded, loadedFrom;
-    static bool playing;
+    static IWavePlayer output;
+    static LoopSource source;
+    static string loadedKey;
 
     /// <summary>С какой секунды файла звучать: меньше 0 — само (по громкости).</summary>
     public static double From = -1;
 
-    /// <summary>Что вышло при загрузке: откуда и докуда повторяется (секунды файла) — для проверки и подписи.</summary>
+    /// <summary>Что вышло при загрузке: откуда и докуда повторяется (секунды файла), чем играет — для проверки.</summary>
     public static double LoopStart { get; private set; }
     public static double LoopEnd { get; private set; }
+    public static string Device { get; private set; } = "";
 
     /// <summary>Файл по умолчанию: Звуки\звук_поезда.mp3 рядом с программой.</summary>
     public static string DefaultPath => Path.Combine(AppContext.BaseDirectory, "Звуки", "звук_поезда.mp3");
 
-    /// <summary>Раскодировать файл заранее (по кнопке звук — сразу). null — готово, иначе — почему нет.</summary>
+    /// <summary>Раскодировать файл и открыть звуковой выход заранее. null — готово, иначе — почему нет.</summary>
     public static string Load(string path)
     {
         string key = $"{path}|{From}";
-        if (loaded != null && string.Equals(loadedFrom, key, StringComparison.OrdinalIgnoreCase)) return null;
+        if (source != null && string.Equals(loadedKey, key, StringComparison.OrdinalIgnoreCase)) return null;
         Close();
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return $"нет файла звука: {path}";
         try
         {
-            wav = BuildLoop(path);
-            player = new SoundPlayer(wav);
-            player.Load();
-            loaded = path;
-            loadedFrom = key;
+            var (loop, rate, ch) = BuildLoop(path);
+            // выход: WASAPI (общий режим, 20 мс) под формат устройства; не вышло — WaveOut 50 мс
+            try
+            {
+                using var en = new MMDeviceEnumerator();
+                var dev = en.GetDefaultAudioEndpoint(DataFlow.Render, Role.Multimedia);
+                var mix = dev.AudioClient.MixFormat;
+                source = new LoopSource(Adapt(loop, rate, ch, mix.SampleRate, mix.Channels), mix.SampleRate, mix.Channels);
+                var w = new WasapiOut(dev, AudioClientShareMode.Shared, true, 20);
+                w.Init(source);
+                output = w;
+                Device = $"WASAPI {mix.SampleRate} Гц, {mix.Channels} кан.";
+            }
+            catch
+            {
+                output?.Dispose();
+                source = new LoopSource(loop, rate, ch);
+                var w = new WaveOutEvent { DesiredLatency = 50, NumberOfBuffers = 2 };
+                w.Init(source);
+                output = w;
+                Device = $"WaveOut {rate} Гц, {ch} кан.";
+            }
+            output.Play();   // играет тишину — ждёт нажатия
+            loadedKey = key;
             return null;
         }
         catch (Exception ex)
@@ -57,39 +77,97 @@ public static class TrainSound
         }
     }
 
-    /// <summary>Нажали: звук сразу и по кругу, пока не Stop. null — играет, иначе — почему нет.</summary>
+    /// <summary>Нажали: звук сразу с начала и по кругу, пока не Stop. null — играет, иначе — почему нет.</summary>
     public static string Start(string path)
     {
         if (Load(path) is { } why) return why;
-        if (playing) return null;
-        player.PlayLooping();
-        playing = true;
+        if (output.PlaybackState != PlaybackState.Playing) output.Play();   // выход остановился (сменили устройство) — снова
+        source.Start();
         return null;
     }
 
-    /// <summary>Отпустили: стих.</summary>
-    public static void Stop()
-    {
-        if (!playing) return;
-        player?.Stop();
-        playing = false;
-    }
+    /// <summary>Отпустили: стих (за ≤ 20 мс буфера).</summary>
+    public static void Stop() => source?.Stop();
 
     public static void Close()
     {
-        Stop();
-        player?.Dispose();
-        player = null;
-        wav?.Dispose();
-        wav = null;
-        loaded = loadedFrom = null;
+        try { output?.Stop(); } catch { }
+        output?.Dispose();
+        output = null;
+        source = null;
+        loadedKey = null;
     }
 
-    /// <summary>"playing" — играет, "stopped" — готов, "" — не загружен. Для проверки.</summary>
-    public static string Mode() => playing ? "playing" : player != null ? "stopped" : "";
+    /// <summary>"playing" — звучит, "stopped" — готов, "" — не загружен. Для проверки.</summary>
+    public static string Mode() => source == null ? "" : source.On ? "playing" : "stopped";
 
-    /// <summary>Раскодировать, найти громкую часть, сделать WAV 16 бит для повтора по кругу.</summary>
-    static MemoryStream BuildLoop(string path)
+    /// <summary>Источник для выхода: тишина, а после Start — петля с начала (поток звука сам переключается).</summary>
+    sealed class LoopSource(float[] data, int rate, int channels) : ISampleProvider
+    {
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(rate, channels);
+        volatile bool on, restart;
+        int pos;
+        float gain;                                         // 0…1 — плавные края
+        readonly float ramp = 1f / Math.Max(1, rate * 3 / 1000);   // 3 мс
+
+        public bool On => on;
+        public void Start() { restart = true; on = true; }
+        public void Stop() => on = false;
+
+        public int Read(float[] buffer, int offset, int count)
+        {
+            if (restart) { restart = false; pos = 0; gain = 0; }
+            if (!on && gain <= 0) { Array.Clear(buffer, offset, count); return count; }
+            int ch = WaveFormat.Channels;
+            for (int i = 0; i < count; i += ch)
+            {
+                gain = on ? Math.Min(1f, gain + ramp) : Math.Max(0f, gain - ramp);
+                for (int c = 0; c < ch && i + c < count; c++)
+                {
+                    buffer[offset + i + c] = gain > 0 ? data[pos + c] * gain : 0;
+                }
+                if (gain > 0) { pos += ch; if (pos >= data.Length) pos = 0; }
+            }
+            return count;
+        }
+    }
+
+    /// <summary>Пересчитать петлю под частоту и каналы устройства (один раз, при загрузке).</summary>
+    static float[] Adapt(float[] s, int rate, int ch, int toRate, int toCh)
+    {
+        if (rate != toRate)
+        {
+            var src = new WdlResamplingSampleProvider(new ArraySource(s, rate, ch), toRate);
+            var outL = new List<float>(s.Length * toRate / rate + 1024);
+            var buf = new float[toRate * ch];
+            int n;
+            while ((n = src.Read(buf, 0, buf.Length)) > 0) outL.AddRange(buf.AsSpan(0, n).ToArray());
+            s = outL.ToArray();
+        }
+        if (ch == toCh) return s;
+        int frames = s.Length / ch;
+        var d = new float[frames * toCh];
+        for (int f = 0; f < frames; f++)
+            for (int c = 0; c < toCh; c++)
+                d[f * toCh + c] = c < ch ? s[f * ch + c] : (ch == 1 || c < 2 ? s[f * ch + c % ch] : 0);   // моно → во все; лишние каналы — тишина
+        return d;
+    }
+
+    sealed class ArraySource(float[] data, int rate, int channels) : ISampleProvider
+    {
+        int pos;
+        public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(rate, channels);
+        public int Read(float[] buffer, int offset, int count)
+        {
+            int n = Math.Min(count, data.Length - pos);
+            Array.Copy(data, pos, buffer, offset, n);
+            pos += n;
+            return n;
+        }
+    }
+
+    /// <summary>Раскодировать, найти громкую часть, сделать петлю (float, частота и каналы файла).</summary>
+    static (float[] loop, int rate, int ch) BuildLoop(string path)
     {
         float[] s;
         int rate, ch;
@@ -143,36 +221,6 @@ public static class TrainSound
             for (int c = 0; c < ch; c++)
                 loop[k * ch + c] = s[(start + len - x + i) * ch + c] * (1 - a) + s[(start + i) * ch + c] * a;
         }
-
-        var ms = new MemoryStream();
-        using (var w = new WaveFileWriter(new KeepOpen(ms), new WaveFormat(rate, 16, ch)))
-        {
-            var pcm = new byte[loop.Length * 2];
-            for (int i = 0; i < loop.Length; i++)
-            {
-                short v = (short)Math.Clamp((int)Math.Round(loop[i] * 32767f), short.MinValue, short.MaxValue);
-                pcm[2 * i] = (byte)v;
-                pcm[2 * i + 1] = (byte)(v >> 8);
-            }
-            w.Write(pcm, 0, pcm.Length);
-        }
-        ms.Position = 0;
-        return ms;
-    }
-
-    /// <summary>WaveFileWriter закрывает поток — а память нужна дальше.</summary>
-    sealed class KeepOpen(Stream inner) : Stream
-    {
-        public override bool CanRead => inner.CanRead;
-        public override bool CanSeek => inner.CanSeek;
-        public override bool CanWrite => inner.CanWrite;
-        public override long Length => inner.Length;
-        public override long Position { get => inner.Position; set => inner.Position = value; }
-        public override void Flush() => inner.Flush();
-        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
-        public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
-        public override void SetLength(long value) => inner.SetLength(value);
-        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
-        protected override void Dispose(bool disposing) => Flush();
+        return (loop, rate, ch);
     }
 }
