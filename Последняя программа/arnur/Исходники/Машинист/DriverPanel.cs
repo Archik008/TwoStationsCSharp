@@ -530,6 +530,9 @@ public class DriverPanel : FlowLayoutPanel
     readonly Label lblKeys = new() { AutoSize = true, MaximumSize = new Size(262, 0), ForeColor = Color.DimGray, Margin = new Padding(3, 2, 3, 4) };
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] want, wantSentAt (ход по ручке) убраны
     bool[] prevBtn = new bool[5];
+    // [ИЗМЕНЕНО 07.12.2026, третья правка] кнопка срабатывает, только если её видели отпущенной после подключения пульта: нажатая (или залипшая,
+    // замкнутая) с самого подключения — не звук «постоянно», а подсказка в строке пульта
+    bool[] btnReady = new bool[5];
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
     bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные ручки скорости пришли
@@ -599,6 +602,10 @@ public class DriverPanel : FlowLayoutPanel
                 if (k == "port") savedPort = v;
                 else if (k == "pot" && v is "1" or "2") potNo = v[0] - '0';   // [ИЗМЕНЕНО 03.12.2026, девятая правка]
                 else if (k == "sound" && v.Length > 0) soundPath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 07.12.2026]
+                // [ИЗМЕНЕНО 07.12.2026, третья правка] с какой секунды звучать: auto — тихое начало отрезается само
+                else if (k == "sound_from")
+                    TrainSound.From = double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                                                      System.Globalization.CultureInfo.InvariantCulture, out var sf) && sf >= 0 ? sf : -1;
                 else if (layoutOk && k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
             }
         }
@@ -619,6 +626,8 @@ public class DriverPanel : FlowLayoutPanel
                 "pot=" + potNo,
                 "# [ДОБАВЛЕНО 07.12.2026] звук поезда (кнопка с действием sound): mp3; путь от папки Driver.exe или полный",
                 "sound=" + (soundPath.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(AppContext.BaseDirectory, soundPath) : soundPath),
+                "# [ИЗМЕНЕНО 07.12.2026, третья правка] с какой секунды файла звучать: auto — тихое начало отрезается само, число — с этой секунды (например 0.6)",
+                "sound_from=" + (TrainSound.From >= 0 ? TrainSound.From.ToString(System.Globalization.CultureInfo.InvariantCulture) : "auto"),
                 "# [ДОБАВЛЕНО 07.12.2026] раскладка кнопок (2 — пульт с энкодерами: BTN1 B1, BTN2 B2, BTN3 B3); не менять",
                 "layout=" + PultLayout,
             };
@@ -644,6 +653,7 @@ public class DriverPanel : FlowLayoutPanel
             savedPort = name;
             SavePult();
             prevBtn = new bool[5];
+            btnReady = new bool[5];
             potRawSet = -1;
             bPult.Text = L.T("Отключить");
             cbPort.Enabled = false;
@@ -681,8 +691,11 @@ public class DriverPanel : FlowLayoutPanel
     void OnPult(Pult.Data d)
     {
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
-            if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
+        {
+            if (!d.Buttons[i]) btnReady[i] = true;                                            // [ИЗМЕНЕНО 07.12.2026, третья правка]
+            if (d.Buttons[i] && !prevBtn[i] && btnReady[i]) PultButton(btnAction[i]);
             else if (!d.Buttons[i] && prevBtn[i] && btnAction[i] == "sound") SoundStop();   // [ИЗМЕНЕНО 07.12.2026, вторая правка] отпустили — звук стоп
+        }
         prevBtn = d.Buttons;
         if (d.Enc) { OnEncoders(d); return; }   // [ДОБАВЛЕНО 07.12.2026] пульт с энкодерами
         // [ИЗМЕНЕНО 03.12.2026, девятая правка] ручка — скорость: 0…1023 → 0…предел локомотива (шаг 5); ползунок повторяет её. Повернули (сдвиг ≥ 8) —
@@ -732,8 +745,15 @@ public class DriverPanel : FlowLayoutPanel
         }
         var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
         lblPult.Text = L.F("Реверс: {0} · скорость {1} км/ч", L.T(revPos > 0 ? "вперёд" : revPos < 0 ? "назад" : "0"), slider.Value) + "\n" +
-                       L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—");
+                       L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—") + StuckHint(d);
         lblPult.ForeColor = Color.DarkGreen;
+    }
+
+    /// <summary>[ИЗМЕНЕНО 07.12.2026, третья правка] Кнопка нажата с самого подключения пульта — не срабатывает, подсказка.</summary>
+    string StuckHint(Pult.Data d)
+    {
+        var stuck = d.Buttons.Select((b, i) => b && !btnReady[i] ? "B" + (i + 1) : null).Where(s => s != null).ToList();
+        return stuck.Count == 0 ? "" : "\n" + L.F("{0} нажата с подключения пульта — не срабатывает, пока не отпустят (проверьте кнопку)", string.Join(", ", stuck));
     }
 
     /// <summary>[ДОБАВЛЕНО 07.12.2026] Рамка вокруг кнопки хода — положение реверсора (только у пульта с энкодерами).</summary>

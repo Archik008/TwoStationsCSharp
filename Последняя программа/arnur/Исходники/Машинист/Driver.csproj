@@ -41,4 +41,9 @@
   <ItemGroup>
     <PackageReference Include="System.IO.Ports" Version="8.0.0" />
   </ItemGroup>
+
+  <!-- [ИЗМЕНЕНО 07.12.2026, третья правка] звук поезда: mp3 раскодируется в память (TrainSound.cs) -->
+  <ItemGroup>
+    <PackageReference Include="NAudio" Version="2.2.1" />
+  </ItemGroup>
 </Project>
