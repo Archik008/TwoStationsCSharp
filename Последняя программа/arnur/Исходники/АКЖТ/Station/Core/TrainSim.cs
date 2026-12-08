@@ -27,6 +27,10 @@ public class TrackStep
     /// только взрезом (поезд по маршруту, отказ тормозов). Было: машинист в ручном режиме (светофоры не смотрит)
     /// заезжал на стрелку, стоящую на другой путь, — «не по рельсам».</summary>
     public bool OffRails;
+    /// <summary>[ДОБАВЛЕНО 08.12.2026, девятая правка] Шаг только для машиниста в ручном режиме (светофоры не смотрит, едет
+    /// куда идут рельсы): за входной светофор на перегон без маршрута отправления, по пути навстречу. Остальным поездам —
+    /// как раньше: дальше хода нет.</summary>
+    public bool ManualOnly;
 }
 
 /// <summary>Топология схемы: следующий шаг или null (дальше хода нет — стрелка не так).</summary>
@@ -434,6 +438,7 @@ public class TrainSim
             return;
         }
         var step = next(head, t.Dir);
+        if (step is { ManualOnly: true } && !IsManual(t)) step = null;   // [ДОБАВЛЕНО 08.12.2026, девятая правка]
         if (step == null && TryCut(t, head) is { } cut) step = cut;   // [ДОБАВЛЕНО 21.10.2026, этап 6] взрез
         if (step == null)
         {
@@ -640,7 +645,7 @@ public class TrainSim
             sw.Plus = !sw.Plus;
             var s2 = next(head, t.Dir);
             sw.Plus = !sw.Plus;
-            if (s2?.Section == null || s2.OffRails || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
+            if (s2?.Section == null || s2.OffRails || s2.ManualOnly || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
             il.CutSwitch(sw, t);
             cutBy[t] = sw;
             return next(head, t.Dir);

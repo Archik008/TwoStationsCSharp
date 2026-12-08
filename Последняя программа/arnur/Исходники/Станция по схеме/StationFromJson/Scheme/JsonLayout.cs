@@ -749,7 +749,7 @@ public class JsonLayout
         // [ИЗМЕНЕНО 18.11.2026] и когда выходной стоит прямо на границе перегона (в маршруте нет своих участков)
         if (live && step?.Section != null && TypeOf(step.Section) == "line" && TypeOf(s) != "line" && s.LockedBy is not { Shunting: false }
             && !IL.ActiveRoutes.Any(r => !r.Shunting && r.ExitSection == step.Section && r.Start.At == s))
-            return null;
+            step.ManualOnly = true;   // [ИЗМЕНЕНО 08.12.2026, девятая правка] машинист в ручном режиме выезжает (было — null для всех)
         return step;
     }
 

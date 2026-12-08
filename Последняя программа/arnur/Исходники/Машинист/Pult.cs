@@ -31,7 +31,9 @@ public sealed class Pult : IDisposable
     const int BaudTryMs = 3000;   // плата после открытия порта перезагружается (~1,5 с) — ждём дольше
     /// <summary>Pot1, Pot2 — потенциометры (−1 — нет). [ДОБАВЛЕНО 07.12.2026] Enc — плата с энкодерами: Rev, Spd — их щелчки.</summary>
     /// [ИЗМЕНЕНО 08.12.2026, вторая правка] SpdMax — сколько позиций у рычага «Скорость» (скетч v5, «SPD_MAX: 5»); 0 — не сказано.
-    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0, int SpdMax = 0);
+    /// [ИЗМЕНЕНО 08.12.2026, девятая правка] SpdMin — упор рычага «Скорость» в минус (скетч v11, «SPD_MIN: -3»; скетчи v9, v10 его не шлют — −3).
+    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0, int SpdMax = 0, int SpdMin = DefaultSpdMin);
+    public const int DefaultSpdMin = -3;
 
     static readonly Regex rxPot1 = new(@"POT1\s*\(A0\)\s*:\s*(\d+)", RegexOptions.Compiled);
     static readonly Regex rxPot2 = new(@"POT2\s*\(A1\)\s*:\s*(\d+)", RegexOptions.Compiled);
@@ -40,6 +42,7 @@ public sealed class Pult : IDisposable
     static readonly Regex rxRev = new(@"ENC_REV\s*:\s*(-?\d+)", RegexOptions.Compiled);   // [ДОБАВЛЕНО 07.12.2026]
     static readonly Regex rxSpd = new(@"ENC_SPD\s*:\s*(-?\d+)", RegexOptions.Compiled);
     static readonly Regex rxSpdMax = new(@"SPD_MAX\s*:\s*(\d+)", RegexOptions.Compiled);   // [ИЗМЕНЕНО 08.12.2026, вторая правка]
+    static readonly Regex rxSpdMin = new(@"SPD_MIN\s*:\s*(-?\d+)", RegexOptions.Compiled);   // [ДОБАВЛЕНО 08.12.2026, девятая правка]
 
     readonly SerialPort port;
     readonly SynchronizationContext ui;
@@ -81,8 +84,10 @@ public sealed class Pult : IDisposable
         }
         // [ДОБАВЛЕНО 07.12.2026] плата с энкодерами
         var mx = rxSpdMax.Match(line);   // [ИЗМЕНЕНО 08.12.2026, вторая правка]
+        var mn = rxSpdMin.Match(line);   // [ДОБАВЛЕНО 08.12.2026, девятая правка]
         if (!m1.Success) return new Data(-1, -1, btn, true, long.Parse(mr.Groups[1].Value), long.Parse(ms.Groups[1].Value),
-                                         mx.Success ? int.Parse(mx.Groups[1].Value) : 0);
+                                         mx.Success ? int.Parse(mx.Groups[1].Value) : 0,
+                                         mn.Success ? int.Parse(mn.Groups[1].Value) : DefaultSpdMin);
         return new Data(int.Parse(m1.Groups[1].Value), m2.Success ? int.Parse(m2.Groups[1].Value) : -1, btn);   // [ИЗМЕНЕНО 03.12.2026, восьмая правка] −1 — POT2 нет
     }
 

@@ -539,7 +539,11 @@ public class DriverPanel : FlowLayoutPanel
     // программа считала кнопку отпущенной, а после настоящего отпускания — нажатой, и звук играл по кругу. Скетч v10
     // сам шлёт кнопки как 0 — отпущена, 1 — нажата (покой — при включении платы).
     bool[] btnRest;
-    long soundStoppedAt;   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] когда звук остановили — повторное нажатие сразу после (дребезг) не начинает сначала
+    // [ИЗМЕНЕНО 08.12.2026, девятая правка] когда кнопку звука пульта отпустили: нажатие меньше 0,2 с после отпускания — треск
+    // контакта, звук не включаем. Было (восьмая правка): такое нажатие продолжало звук — треск при отпускании давал обрывки
+    // звука («искажённый» звук после отпускания)
+    long soundReleasedAt = long.MinValue / 2;
+    const int SoundChatterMs = 200;
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
     bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные ручки скорости пришли
@@ -700,8 +704,16 @@ public class DriverPanel : FlowLayoutPanel
         d = d with { Buttons = Pressed(d.Buttons) };   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] нажата — не как в покое
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
         {
-            if (d.Buttons[i] && !prevBtn[i]) PultButton(btnAction[i]);
-            else if (!d.Buttons[i] && prevBtn[i] && btnAction[i] == "sound") SoundStop();   // [ИЗМЕНЕНО 07.12.2026, вторая правка] отпустили — звук стоп
+            bool sound = btnAction[i] == "sound";
+            if (d.Buttons[i] && !prevBtn[i])
+            {
+                if (!(sound && Environment.TickCount64 - soundReleasedAt < SoundChatterMs)) PultButton(btnAction[i]);   // [ИЗМЕНЕНО 08.12.2026, девятая правка] треск — не нажатие
+            }
+            else if (!d.Buttons[i] && prevBtn[i] && sound)   // [ИЗМЕНЕНО 07.12.2026, вторая правка] отпустили — звук стоп
+            {
+                soundReleasedAt = Environment.TickCount64;
+                SoundStop();
+            }
         }
         prevBtn = d.Buttons;
         if (d.Enc) { OnEncoders(d); return; }   // [ДОБАВЛЕНО 07.12.2026] пульт с энкодерами
@@ -746,9 +758,12 @@ public class DriverPanel : FlowLayoutPanel
         (encRev, encSpd) = (d.Rev, d.Spd);
         // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиции контроллера 0…SpdMax делят предел локомотива поровну (5 позиций: CKD6E — 15, 30, 50, 65, 80;
         // ТЭ33А — 25, 50, 70, 95, 120 км/ч); скетч не сказал, сколько позиций, — деление 5 км/ч, как раньше
+        // [ИЗМЕНЕНО 08.12.2026, девятая правка] плюс — малая скорость, минус — большая: ход рычага SpdMax…SpdMin делит предел поровну
+        // (у упора SpdMax — 0, у упора SpdMin — предел; −3…2: 2 — 0, 1 — 20 %, 0 — 40 %, −1 — 60 %, −2 — 80 %, −3 — 100 %).
+        // Было: 0…SpdMax — от 0 до предела, минус — 0
         if (spdMoved && !slider.Dragging)
-            slider.Value = (int)Math.Clamp(d.SpdMax > 0
-                ? Math.Round(Math.Clamp(d.Spd, 0, d.SpdMax) * (double)slider.Max / d.SpdMax / SpeedSlider.Step) * SpeedSlider.Step
+            slider.Value = (int)Math.Clamp(d.SpdMax > 0 && d.SpdMax > d.SpdMin
+                ? Math.Round((d.SpdMax - Math.Clamp(d.Spd, d.SpdMin, d.SpdMax)) * (double)slider.Max / (d.SpdMax - d.SpdMin) / SpeedSlider.Step) * SpeedSlider.Step
                 : Math.Max(0, d.Spd) * SpeedSlider.Step, SpeedSlider.Min, slider.Max);
         SendPotSpeed();
         if (lever != was)
@@ -796,16 +811,12 @@ public class DriverPanel : FlowLayoutPanel
     /// файл открывался при каждом нажатии и играл до конца.</summary>
     void SoundStart()
     {
-        // [ИЗМЕНЕНО 08.12.2026, восьмая правка] остановили меньше 0,15 с назад (дребезг кнопки) — продолжить, а не начинать звук сначала
-        bool resume = Environment.TickCount64 - soundStoppedAt < 150;
-        if (TrainSound.Start(soundPath, restart: !resume) is { } why) Msg(why, false);
+        // [ИЗМЕНЕНО 08.12.2026, девятая правка] всегда с начала; треск кнопки отсекается в OnPult (soundReleasedAt). Было (восьмая
+        // правка): нажатие меньше 0,15 с после «стоп» продолжало звук — от треска после отпускания звучали обрывки
+        if (TrainSound.Start(soundPath) is { } why) Msg(why, false);
     }
 
-    void SoundStop()
-    {
-        if (TrainSound.Mode() == "playing") soundStoppedAt = Environment.TickCount64;
-        TrainSound.Stop();
-    }
+    void SoundStop() => TrainSound.Stop();
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;

@@ -374,6 +374,8 @@ public class AkzhtLayout
         // [ДОБАВЛЕНО 03.12.2026] въезд на стрелку с пошёрстного направления: ok — стрелка стоит на этот путь
         // (иначе шаг «не по рельсам»: поезд стоит у светофора или перед стрелкой, проехать — только взрезом)
         TrackStep Rails(bool ok, TrackStep st) { st.OffRails = !ok; return st; }
+        // [ДОБАВЛЕНО 08.12.2026, девятая правка] шаг только для машиниста в ручном режиме (TrackStep.ManualOnly)
+        TrackStep Manual(TrackStep st) { st.ManualOnly = true; return st; }
         bool p24 = SW2_4.Plus, p68 = SW6_8.Plus, p1012 = SW10_12.Plus, p14 = SW14.Plus, p16 = SW16.Plus,
              p17 = SW17.Plus, p19 = SW19.Plus, p57 = SW5_7.Plus, p1315 = SW13_15.Plus, p13 = SW1_3.Plus,
              p911 = SW9_11?.Plus ?? true;
@@ -408,7 +410,9 @@ public class AkzhtLayout
             if (s == M5P) return p13 ? To(SP1, d) : null;
             if (s == SP5_13) return To(SP3_11, d);
             if (s == SP3_11) return !p13 ? To(SP1, d) : (p911 ? To(H_M1, d) : To(SP9, d));
-            if (s == H_M1) return null;                  // дальше — путь I перегона навстречу поездам: не едем
+            // дальше — путь I перегона навстречу поездам: поезда не едут
+            // [ИЗМЕНЕНО 08.12.2026, девятая правка] машинист в ручном режиме — едет (было — null для всех)
+            if (s == H_M1) return Manual(To(post.S_1BU, d));
             if (s == SP1) return To(UII, d);
             if (s == UII) return To(post.S_6BU, d, post.P6);
             if (Depot)
@@ -445,10 +449,11 @@ public class AkzhtLayout
             if (s == SP14) return p68 ? To(SP6, d) : null;
             if (s == SP6) return To(SP2, d);
             if (s == SP2) return p24 ? To(CH_M2, d) : To(SP4, d);
-            if (s == CH_M2) return null;                 // к тоннелю по пути 2 навстречу не едем
+            // к тоннелю по пути 2 навстречу поезда не едут; [ИЗМЕНЕНО 08.12.2026, девятая правка] машинист в ручном режиме — едет
+            if (s == CH_M2) return Manual(To(CHU, d));
             if (s == SP4) return To(UA1, d);
             if (s == UA1) return new TrackStep { Exit = true, ExitName = "тоннель (слева от АКЖТ)", Dir = d };
-            if (s == CHU) return null;
+            if (s == CHU) return Manual(new TrackStep { Exit = true, ExitName = "тоннель (слева от АКЖТ)", Dir = d });
             if (Depot)
             {
                 if (s == SP9) return p911 ? To(M7P, d) : (p13 ? To(SP3_11, d) : null);

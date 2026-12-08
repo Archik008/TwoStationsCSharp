@@ -278,6 +278,8 @@ public class PostLayout
         TrackStep To(TrackSection x, Dir nd, RailSignal sig = null) => new() { Section = x, Dir = nd, Signal = sig };
         // [ДОБАВЛЕНО 03.12.2026] стрелка с пошёрстного направления не по ходу — шаг «не по рельсам» (было — null)
         TrackStep Rails(bool ok, TrackStep st) { st.OffRails = !ok; return st; }
+        // [ДОБАВЛЕНО 08.12.2026, девятая правка] шаг только для машиниста в ручном режиме (TrackStep.ManualOnly)
+        TrackStep Manual(TrackStep st) { st.ManualOnly = true; return st; }
 
         if (d == Dir.Left)
         {
@@ -293,7 +295,13 @@ public class PostLayout
             if (s == S_NAU) return To(S_4SP, Dir.Left, HA);
             if (s == S_4SP) return SW34.Plus ? To(S_TUP, Dir.Left) : To(S_23SP, Dir.Left);
             if (s == S_TUP) return new TrackStep { Buffer = true, Dir = Dir.Left };
-            if (s == S_23SP) return SW12.Plus ? null : To(S_1SP, Dir.Left);            // по неправильному пути II не пускаем
+            // по неправильному пути II поезда не пускаем; [ИЗМЕНЕНО 08.12.2026, девятая правка] машинист в ручном режиме — едет
+            if (s == S_23SP) return SW12.Plus ? Manual(To(S_2BU, Dir.Left)) : To(S_1SP, Dir.Left);
+            if (s == S_2BU) return Manual(To(S_4BU, Dir.Left));
+            if (s == S_4BU) return Manual(To(S_6BU, Dir.Left));
+            if (s == S_6BU) return Manual(To(ak.UII, Dir.Left));
+            if (s == S_TUN2) return Manual(To(S_CHP, Dir.Left));
+            if (s == S_CHP) return Manual(Rails(SW34.Plus, To(S_23SP, Dir.Left)));
             return null;
         }
         else
@@ -308,6 +316,14 @@ public class PostLayout
             if (s == S_NAU) return To(S_B12, Dir.Right, OP2);
             if (s == S_B12) return new TrackStep { Exit = true, ExitName = "ст. Алгабас", Signal = CH_ALG, Dir = Dir.Right };
             if (s == S_TUP) return SW34.Plus ? To(S_4SP, Dir.Right) : null;
+            // [ДОБАВЛЕНО 08.12.2026, девятая правка] путь I навстречу (к тоннелю) — только машинист в ручном режиме
+            if (s == S_1BU) return Manual(To(S_3BU, Dir.Right));
+            if (s == S_3BU) return Manual(To(S_5BU, Dir.Right));
+            if (s == S_5BU) return Manual(To(S_NU, Dir.Right));
+            if (s == S_NU) return Manual(To(S_1SP, Dir.Right));
+            if (s == S_1SP) return Manual(SW12.Plus ? To(S_NP, Dir.Right) : To(S_23SP, Dir.Right));
+            if (s == S_NP) return Manual(To(S_TUN1, Dir.Right));
+            if (s == S_TUN1) return Manual(new TrackStep { Exit = true, ExitName = "тоннель (продолжение макета)", Dir = Dir.Right });
             return null;
         }
     }
