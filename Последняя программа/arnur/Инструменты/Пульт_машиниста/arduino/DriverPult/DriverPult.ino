@@ -183,6 +183,9 @@ Lever leverSpd = { &encSpd, 0, (int)(SPD_MIN - SPD_ZERO), (int)(SPD_MAX - SPD_ZE
 bool sendNow = false;              // [ИЗМЕНЕНО 07.12.2026, вторая правка] кнопку нажали / отпустили (и рычаг встал) — строка сразу
 
 long readClicks(Enc &e);
+// [ИЗМЕНЕНО 08.12.2026, пятая правка] объявление здесь, после struct Lever: иначе Arduino IDE сама вставляет его в
+// начало файла, где Lever ещё не объявлен, — «variable or field 'trackLever' declared void»
+void trackLever(Lever &L);
 
 void trackLever(Lever &L)
 {
