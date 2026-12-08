@@ -78,11 +78,12 @@ public static class TrainSound
     }
 
     /// <summary>Нажали: звук сразу с начала и по кругу, пока не Stop. null — играет, иначе — почему нет.</summary>
-    public static string Start(string path)
+    /// <param name="restart">[ИЗМЕНЕНО 08.12.2026, восьмая правка] false — продолжить с того же места (повторное нажатие сразу после отпускания)</param>
+    public static string Start(string path, bool restart = true)
     {
         if (Load(path) is { } why) return why;
         if (output.PlaybackState != PlaybackState.Playing) output.Play();   // выход остановился (сменили устройство) — снова
-        source.Start();
+        source.Start(restart);
         return null;
     }
 
@@ -111,7 +112,7 @@ public static class TrainSound
         readonly float ramp = 1f / Math.Max(1, rate * 3 / 1000);   // 3 мс
 
         public bool On => on;
-        public void Start() { restart = true; on = true; }
+        public void Start(bool fromStart = true) { if (fromStart) restart = true; on = true; }   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] fromStart
         public void Stop() => on = false;
 
         public int Read(float[] buffer, int offset, int count)

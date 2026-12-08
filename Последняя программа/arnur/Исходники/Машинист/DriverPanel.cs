@@ -534,11 +534,12 @@ public class DriverPanel : FlowLayoutPanel
     // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] ПОКОЙ кнопки — её состояние при подключении пульта (btnRest), нажата — когда не как в покое. Так кнопка
     // работает при любом подключении: к GND (в покое 0) или к 5V / нормально-замкнутая (в покое 1). Было (третья
     // правка): нажата = 1, а нажатую с подключения не включали (btnReady) — у кнопки «наоборот» звук играл при
-    // отпускании и стихал при нажатии. Не как в покое дольше 30 с подряд — значит, при подключении кнопку держали:
-    // покой переучивается.
+    // отпускании и стихал при нажатии.
+    // [ИЗМЕНЕНО 08.12.2026, восьмая правка] «Переучивание» покоя (кнопка не в покое дольше 30 с — новый покой) убрано: подержали сигнал дольше 30 с —
+    // программа считала кнопку отпущенной, а после настоящего отпускания — нажатой, и звук играл по кругу. Скетч v10
+    // сам шлёт кнопки как 0 — отпущена, 1 — нажата (покой — при включении платы).
     bool[] btnRest;
-    readonly long[] btnAwayAt = new long[5];
-    const int BtnRelearnMs = 30000;
+    long soundStoppedAt;   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] когда звук остановили — повторное нажатие сразу после (дребезг) не начинает сначала
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
     bool potHave;              // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] данные ручки скорости пришли
@@ -766,16 +767,9 @@ public class DriverPanel : FlowLayoutPanel
     /// покой переучивается).</summary>
     bool[] Pressed(bool[] raw)
     {
-        long now = Environment.TickCount64;
         if (btnRest == null || btnRest.Length != raw.Length) btnRest = (bool[])raw.Clone();
         var p = new bool[raw.Length];
-        for (int i = 0; i < raw.Length; i++)
-        {
-            p[i] = raw[i] != btnRest[i];
-            if (!p[i] || i >= btnAwayAt.Length) { if (i < btnAwayAt.Length) btnAwayAt[i] = 0; continue; }
-            if (btnAwayAt[i] == 0) btnAwayAt[i] = now;
-            else if (now - btnAwayAt[i] > BtnRelearnMs) { btnRest[i] = raw[i]; btnAwayAt[i] = 0; p[i] = false; }
-        }
+        for (int i = 0; i < raw.Length; i++) p[i] = raw[i] != btnRest[i];   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] без переучивания через 30 с
         return p;
     }
 
@@ -802,10 +796,16 @@ public class DriverPanel : FlowLayoutPanel
     /// файл открывался при каждом нажатии и играл до конца.</summary>
     void SoundStart()
     {
-        if (TrainSound.Start(soundPath) is { } why) Msg(why, false);
+        // [ИЗМЕНЕНО 08.12.2026, восьмая правка] остановили меньше 0,15 с назад (дребезг кнопки) — продолжить, а не начинать звук сначала
+        bool resume = Environment.TickCount64 - soundStoppedAt < 150;
+        if (TrainSound.Start(soundPath, restart: !resume) is { } why) Msg(why, false);
     }
 
-    void SoundStop() => TrainSound.Stop();
+    void SoundStop()
+    {
+        if (TrainSound.Mode() == "playing") soundStoppedAt = Environment.TickCount64;
+        TrainSound.Stop();
+    }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;

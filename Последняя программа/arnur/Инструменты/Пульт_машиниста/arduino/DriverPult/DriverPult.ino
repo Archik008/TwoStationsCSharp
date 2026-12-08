@@ -10,6 +10,10 @@
 //  detentPos — щелчки, rawPos — состояния. Команды в мониторе порта, как в рабочем скетче: s — уровни пинов,
 //  p — положения, r — обнулить счётчики. Сверху — то, что нужно «Машинисту»: строка для программы, кнопки, упоры
 //  рычагов. Было (версии 3…8): прерывания PCINT, счёт «по двум кнопкам», положения по движениям, деление на 2.
+//  [ИЗМЕНЕНО 08.12.2026, восьмая правка] ВЕРСИЯ 10 — кнопки: покой — уровень при включении платы, в строке всегда 0 — отпущена, 1 — нажата (как бы
+//  кнопка ни была подключена: к GND или к 5V / нормально-замкнутая). Нажатие — сразу по первому фронту, ОТПУСКАНИЕ —
+//  только после BTN_RELEASE_MS ровного уровня: треск контакта при отпускании больше не даёт «нажатий» (звук поезда
+//  не начинался заново и не зацикливался). Было: смена по первому фронту, через 40 мс — снова.
 //
 //  Плата: Arduino Uno / Nano. Порт: 115200 бод («Машинист» подбирает скорость порта сам).
 //  Раз в 200 мс (и сразу, когда рычаг сменил положение или нажали / отпустили кнопку) плата шлёт строку —
@@ -36,6 +40,8 @@
 //    • энкодер «Реверс»:   CLK — D10, DT — D11, «+» — 5V, GND — GND;
 //    • энкодер «Скорость»: CLK — D12, DT — D13, «+» — 5V, GND — GND;
 //    • кнопки — между пином и GND: BTN1 — A1, BTN2 — A2, BTN3 — A0 (подтяжка в плате, резисторы не нужны).
+//      [ИЗМЕНЕНО 08.12.2026, восьмая правка] Кнопку можно подключить и к 5V / нормально-замкнутую: покой — уровень при включении. Поэтому при
+//      включении платы (и подключении пульта) кнопки НЕ держать.
 // =====================================================================
 
 const uint8_t REV_CLK = 10;   // PB2
@@ -64,7 +70,8 @@ const bool PRINT_STEPS = false;
 const uint8_t BTN_COUNT = 3;
 const uint8_t BTN_PINS[BTN_COUNT] = {A1, A2, A0};             // BTN1, BTN2, BTN3
 const char *const BTN_NAMES[BTN_COUNT] = {"A1", "A2", "A0"};   // для строки: B1[A1]=…
-const unsigned long BTN_DEBOUNCE_MS = 40;   // смена принимается сразу по первому фронту, следующие 40 мс — нет
+// [ИЗМЕНЕНО 08.12.2026, восьмая правка] нажатие — сразу; отпускание — когда кнопка отпущена ровно BTN_RELEASE_MS подряд (треск не в счёт)
+const unsigned long BTN_RELEASE_MS = 50;
 
 const unsigned long REPORT_MS = 200;   // строка — раз в 200 мс (программа считает пульт «замолчавшим» через 3 с)
 const unsigned long BAUD = 115200;
@@ -207,18 +214,20 @@ void printPositions() {
 // ---------------- кнопки ----------------
 bool stable[BTN_COUNT];      // принятое состояние: true — нажата
 bool latched[BTN_COUNT];     // нажатие с прошлой строки (короткое нажатие не теряется)
-unsigned long lastChange[BTN_COUNT];
+uint8_t restLevel[BTN_COUNT];          // [ИЗМЕНЕНО 08.12.2026, восьмая правка] уровень пина в покое (при включении)
+unsigned long releasedSince[BTN_COUNT];   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] с какого момента кнопка отпущена (0 — нажата)
 
 void pollButtons() {
   unsigned long now = millis();
   for (uint8_t i = 0; i < BTN_COUNT; i++) {
-    bool raw = digitalRead(BTN_PINS[i]) == LOW;   // INPUT_PULLUP: нажата — LOW
-    // смена принимается СРАЗУ по первому фронту, следующие BTN_DEBOUNCE_MS — нет (дребезг)
-    if (raw == stable[i] || now - lastChange[i] < BTN_DEBOUNCE_MS) continue;
-    lastChange[i] = now;
-    stable[i] = raw;
-    if (raw) latched[i] = true;
-    sendNow = true;
+    bool pressed = digitalRead(BTN_PINS[i]) != restLevel[i];   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] нажата — не как в покое
+    if (pressed) {
+      releasedSince[i] = 0;
+      if (!stable[i]) { stable[i] = true; latched[i] = true; sendNow = true; }   // нажатие — сразу
+    } else {
+      if (releasedSince[i] == 0) releasedSince[i] = now | 1;   // | 1 — не 0
+      if (stable[i] && now - releasedSince[i] >= BTN_RELEASE_MS) { stable[i] = false; sendNow = true; }   // отпускание — ровно 50 мс
+    }
   }
 }
 
@@ -259,9 +268,13 @@ void setup() {
   pinMode(SPD_DT,  INPUT_PULLUP);
   for (uint8_t i = 0; i < BTN_COUNT; i++) {
     pinMode(BTN_PINS[i], INPUT_PULLUP);
-    stable[i] = digitalRead(BTN_PINS[i]) == LOW;
+  }
+  delay(5);   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] подтяжка установилась — уровень покоя
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
+    restLevel[i] = digitalRead(BTN_PINS[i]);   // [ИЗМЕНЕНО 08.12.2026, восьмая правка] покой — как сейчас (кнопки не нажаты)
+    stable[i] = false;
     latched[i] = false;
-    lastChange[i] = 0;
+    releasedSince[i] = 0;
   }
 
   unsigned long now = micros();
@@ -271,7 +284,7 @@ void setup() {
   spdEnc.lastChangeUs = now;
 
   // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
-  Serial.println(F("DriverPult v9: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200"));
+  Serial.println(F("DriverPult v10: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200"));
   Serial.println(F("=== Encoder Ready (cmds: s=pins, p=pos, r=reset) ==="));
   printPinStates();
 }
