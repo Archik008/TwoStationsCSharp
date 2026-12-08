@@ -19,6 +19,9 @@
 //    • плата перезагружается, когда программа открывает порт: счёт начинается с того места, где рычаги стоят в
 //      этот момент. Поэтому 0,3 с после включения счёт не идёт и обнуляется (дребезг при включении — не в счёт);
 //    • в конце строки — «сырые» счётчики: raw REV=… SPD=… (для настройки; программа их не читает).
+//  [ИЗМЕНЕНО 08.12.2026, вторая правка] версия 5 — рычаг «Скорость» (позиции контроллера) 0…5: ENC_SPD в пределах 0…SPD_MAX (дальше упоров не
+//  уходит — у любого упора счёт сходится сам), raw SPD — тоже от нейтрали (было: от места при перезагрузке, в
+//  нейтрали −6); в строке SPD_MAX — сколько позиций (программа делит предел скорости на них).
 //
 //  Плата: Arduino Uno. Порт: 115200 бод ([ИЗМЕНЕНО 07.12.2026, третья правка] было 9600; «Машинист» подбирает сам). Раз в 200 мс плата шлёт строку (её разбирает Исходники\Машинист\Pult.cs):
 //
@@ -69,6 +72,7 @@ const int8_t REV_STEPS = 2;
 const unsigned long REV_SETTLE_MS = 120;
 // [ИЗМЕНЕНО 08.12.2026] рычаг «Скорость»: ниже нуля не уходит (упор в нуле); после включения 0,3 с счёт не идёт и обнуляется
 const long SPD_MIN = 0;
+const long SPD_MAX = 5;   // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиций рычага «Скорость» вперёд от нейтрали (0 — нейтраль)
 const unsigned long BOOT_SETTLE_MS = 300;
 
 const uint8_t BTN_COUNT = 3;
@@ -107,13 +111,22 @@ inline void count(Enc &e, int8_t d)
   if (e.invert) d = -d;
   e.raw += d;
   e.sub += d;
-  if (e.sub >= (int8_t)e.div) { e.sub = 0; e.clicks++; }
+  if (e.sub >= (int8_t)e.div)
+  {
+    e.sub = 0;
+    if (!e.floorZero || e.clicks < SPD_MAX) e.clicks++;   // [ИЗМЕНЕНО 08.12.2026, вторая правка] упор в конце: дальше не идёт
+  }
   else if (e.sub <= -(int8_t)e.div)
   {
     e.sub = 0;
     if (!e.floorZero || e.clicks > SPD_MIN) e.clicks--;   // [ИЗМЕНЕНО 08.12.2026] упор в нуле: дальше счёт не идёт
   }
-  if (e.floorZero && e.clicks <= SPD_MIN && e.sub < 0) e.sub = 0;   // у упора и полщелчка назад — не в счёт
+  if (e.floorZero)
+  {
+    if (e.clicks <= SPD_MIN && e.sub < 0) e.sub = 0;   // у упора и полщелчка за него — не в счёт
+    if (e.clicks >= SPD_MAX && e.sub > 0) e.sub = 0;
+    e.raw = e.clicks * e.div + e.sub;                   // [ИЗМЕНЕНО 08.12.2026, вторая правка] сырой счёт — от нейтрали (было: от перезагрузки)
+  }
 }
 
 inline void stepEnc(Enc &e, uint8_t pinb)
@@ -204,6 +217,8 @@ void report()
   Serial.print(revPos);   // [ИЗМЕНЕНО 07.12.2026, третья правка] положение рычага (было — щелчки)
   Serial.print(F(" | ENC_SPD: "));
   Serial.print(readClicks(encSpd));
+  Serial.print(F(" | SPD_MAX: "));   // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиций рычага «Скорость»
+  Serial.print(SPD_MAX);
   Serial.print(F(" | Buttons:"));
   for (uint8_t i = 0; i < BTN_COUNT; i++)
   {
@@ -259,7 +274,7 @@ void setup()
 
   Serial.begin(BAUD);
   // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
-  Serial.print(F("DriverPult v4: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
+  Serial.print(F("DriverPult v5: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
 }
 
 void loop()

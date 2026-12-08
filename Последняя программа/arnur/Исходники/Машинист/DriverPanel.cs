@@ -743,8 +743,12 @@ public class DriverPanel : FlowLayoutPanel
         // щелчок от прошлого — на нейтрали набегало −3 или 1)
         int lever = Math.Sign(d.Rev), was = Math.Sign(encRev);
         (encRev, encSpd) = (d.Rev, d.Spd);
+        // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиции контроллера 0…SpdMax делят предел локомотива поровну (5 позиций: CKD6E — 15, 30, 50, 65, 80;
+        // ТЭ33А — 25, 50, 70, 95, 120 км/ч); скетч не сказал, сколько позиций, — деление 5 км/ч, как раньше
         if (spdMoved && !slider.Dragging)
-            slider.Value = (int)Math.Clamp(Math.Max(0, d.Spd) * SpeedSlider.Step, SpeedSlider.Min, slider.Max);   // [ИЗМЕНЕНО 08.12.2026]
+            slider.Value = (int)Math.Clamp(d.SpdMax > 0
+                ? Math.Round(Math.Clamp(d.Spd, 0, d.SpdMax) * (double)slider.Max / d.SpdMax / SpeedSlider.Step) * SpeedSlider.Step
+                : Math.Max(0, d.Spd) * SpeedSlider.Step, SpeedSlider.Min, slider.Max);
         SendPotSpeed();
         if (lever != was)
         {

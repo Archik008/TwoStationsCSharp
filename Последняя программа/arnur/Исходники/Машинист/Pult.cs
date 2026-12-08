@@ -30,7 +30,8 @@ public sealed class Pult : IDisposable
     public static readonly int[] Bauds = { 115200, 9600 };
     const int BaudTryMs = 3000;   // плата после открытия порта перезагружается (~1,5 с) — ждём дольше
     /// <summary>Pot1, Pot2 — потенциометры (−1 — нет). [ДОБАВЛЕНО 07.12.2026] Enc — плата с энкодерами: Rev, Spd — их щелчки.</summary>
-    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0);
+    /// [ИЗМЕНЕНО 08.12.2026, вторая правка] SpdMax — сколько позиций у рычага «Скорость» (скетч v5, «SPD_MAX: 5»); 0 — не сказано.
+    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0, int SpdMax = 0);
 
     static readonly Regex rxPot1 = new(@"POT1\s*\(A0\)\s*:\s*(\d+)", RegexOptions.Compiled);
     static readonly Regex rxPot2 = new(@"POT2\s*\(A1\)\s*:\s*(\d+)", RegexOptions.Compiled);
@@ -38,6 +39,7 @@ public sealed class Pult : IDisposable
     static readonly Regex rxBtn = new(@"B(\d+)\s*\[[^\]]*\]\s*=\s*([01])", RegexOptions.Compiled);
     static readonly Regex rxRev = new(@"ENC_REV\s*:\s*(-?\d+)", RegexOptions.Compiled);   // [ДОБАВЛЕНО 07.12.2026]
     static readonly Regex rxSpd = new(@"ENC_SPD\s*:\s*(-?\d+)", RegexOptions.Compiled);
+    static readonly Regex rxSpdMax = new(@"SPD_MAX\s*:\s*(\d+)", RegexOptions.Compiled);   // [ИЗМЕНЕНО 08.12.2026, вторая правка]
 
     readonly SerialPort port;
     readonly SynchronizationContext ui;
@@ -78,7 +80,9 @@ public sealed class Pult : IDisposable
             if (i >= 0 && i < btn.Length) btn[i] = b.Groups[2].Value == "1";
         }
         // [ДОБАВЛЕНО 07.12.2026] плата с энкодерами
-        if (!m1.Success) return new Data(-1, -1, btn, true, long.Parse(mr.Groups[1].Value), long.Parse(ms.Groups[1].Value));
+        var mx = rxSpdMax.Match(line);   // [ИЗМЕНЕНО 08.12.2026, вторая правка]
+        if (!m1.Success) return new Data(-1, -1, btn, true, long.Parse(mr.Groups[1].Value), long.Parse(ms.Groups[1].Value),
+                                         mx.Success ? int.Parse(mx.Groups[1].Value) : 0);
         return new Data(int.Parse(m1.Groups[1].Value), m2.Success ? int.Parse(m2.Groups[1].Value) : -1, btn);   // [ИЗМЕНЕНО 03.12.2026, восьмая правка] −1 — POT2 нет
     }
 
