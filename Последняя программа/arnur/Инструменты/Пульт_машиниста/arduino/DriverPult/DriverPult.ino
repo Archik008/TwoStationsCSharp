@@ -1,73 +1,41 @@
 // =====================================================================
 //  ПУЛЬТ МАШИНИСТА — прошивка Arduino для программы «Машинист»
 //  [ДОБАВЛЕНО 03.12.2026] версия 1 — две ручки-потенциометра и пять кнопок.
-//  [ИЗМЕНЕНО 07.12.2026] версия 2 — под собранный пульт (по рабочему тестовому скетчу Uno_Encoders_Buttons_TEST):
-//  два энкодера и три кнопки. Было: потенциометры на A0 / A1, кнопки на D9…D13.
-//  [ИЗМЕНЕНО 07.12.2026, третья правка] версия 3 — по проверке на пульте:
-//    • оба энкодера считали наоборот (рычаг назад — ехал вперёд) — направления развёрнуты (REV_INVERT, SPD_INVERT);
-//    • за один щелчок выходило 2 (у этих энкодеров на щелчок — два цикла сигнала) — делится на 2 (ENC_DIV);
-//    • «Реверс» — рычаг с упорами: ENC_REV теперь ПОЛОЖЕНИЕ рычага: −1 назад, 0 нейтраль, 1 вперёд (было — щелчки
-//      от включения, и на нейтрали набегало −3 или 1). Положение меняется по ДВИЖЕНИЮ рычага: сдвинули и
-//      остановились (REV_SETTLE_MS) — на одно положение в ту сторону (рывок через нейтраль — на два); щелчок,
-//      посчитанный как 1 или 3 шага вместо 2, — всё равно одно положение; дальше упора положение не уходит.
-//      Поэтому ошибка в шаг счётчика не накапливается.
-//  [ИЗМЕНЕНО 08.12.2026] версия 4 — по проверке на пульте:
-//    • «Реверс» показывал наоборот — REV_INVERT = false (было true); направление «Скорости» — как выставили на
-//      пульте (SPD_INVERT = false);
-//    • «Скорость» — тоже РЫЧАГ с упором в нуле: ENC_SPD не уходит ниже 0 (SPD_MIN), довели до упора — снова 0
-//      (было: на нуле показывал −2). «Машинист» ставит скорость по положению рычага: деление — 5 км/ч;
-//    • плата перезагружается, когда программа открывает порт: счёт начинается с того места, где рычаги стоят в
-//      этот момент. Поэтому 0,3 с после включения счёт не идёт и обнуляется (дребезг при включении — не в счёт);
-//    • в конце строки — «сырые» счётчики: raw REV=… SPD=… (для настройки; программа их не читает).
-//  [ИЗМЕНЕНО 08.12.2026, вторая правка] версия 5 — рычаг «Скорость» (позиции контроллера) 0…5: ENC_SPD в пределах 0…SPD_MAX (дальше упоров не
-//  уходит — у любого упора счёт сходится сам), raw SPD — тоже от нейтрали (было: от места при перезагрузке, в
-//  нейтрали −6); в строке SPD_MAX — сколько позиций (программа делит предел скорости на них).
-//  [ИЗМЕНЕНО 08.12.2026, третья правка] версия 6 — по проверке: в нейтрали рычага «Скорость» было ENC_SPD 3, raw 6 — от заднего упора до нейтрали
-//  3 щелчка. Ноль показаний — в НЕЙТРАЛИ (SPD_ZERO): ENC_SPD и raw SPD считаются от неё, назад от нейтрали —
-//  −1…−3 (скорость 0), вперёд — 1…(SPD_MAX − SPD_ZERO). Упоры по-прежнему выравнивают счёт. В строке SPD_MAX —
-//  позиций ВПЕРЁД от нейтрали. Направление «Скорости» — как выставлено на пульте (SPD_INVERT = true).
-//  [ИЗМЕНЕНО 08.12.2026, четвёртая правка] версия 7 — «Скорость» сбивалась: показание шло за каждым щелчком счётчика, а не за тем, где рычаг
-//  встал (лишний / потерянный шаг сдвигал всё дальше). Теперь — как у «Реверса» (там работает): положение меняется
-//  по ЗАКОНЧЕННОМУ движению рычага (счёт не менялся LEVER_SETTLE_MS): сдвиг на N положений = шаги ÷ 2 (лишний или
-//  потерянный шаг не в счёт, хоть на 1 положение — если рычаг сдвинули), дальше упоров (−3 … 2) не уходит. Один
-//  общий код у обоих рычагов (Lever, trackLever).
-//  [ИЗМЕНЕНО 08.12.2026, шестая правка] версия 8 — счёт энкодера ПО ДВУМ КНОПКАМ (по просьбе): контакты энкодера CLK и DT — как две кнопки.
-//  За щелчок обе кнопки по очереди замыкаются и размыкаются; КТО ЗАМКНУЛСЯ ПЕРВЫМ, тот и задаёт направление:
-//  первая (CLK) раньше второй (DT) — шаг +1, вторая раньше — −1. Шаг засчитывается, когда обе вернулись в покой,
-//  только если щелчок пройден НАСКВОЗЬ: первой замкнулась одна кнопка, последней разомкнулась другая (покачнули и
-//  вернули — последней размыкается та же: не в счёт; замкнулись обе сразу — направление не понять: не в счёт;
-//  дребезг в начале и в конце щелчка — тоже не в счёт). Третья переменная — счётчик counter: складывает шаги (+1 / −1). Покой (какой уровень у
-//  разомкнутых кнопок) — берётся при включении. Было: таблица квадратуры QDEC и «покой» только при обоих HIGH.
+//  [ИЗМЕНЕНО 07.12.2026] версии 2…3 — два энкодера и три кнопки, 115200 бод, кнопки по первому фронту.
+//  [ИЗМЕНЕНО 08.12.2026] версии 4…8 — рычаги «Реверс» и «Скорость»: упоры, ноль в нейтрали, счёт по движениям,
+//  счёт по двум кнопкам.
+//  [ИЗМЕНЕНО 08.12.2026, седьмая правка] ВЕРСИЯ 9 — на основе РАБОЧЕГО скетча пользователя (проверен на пульте):
+//  энкодеры считаются его способом — опрос в loop(), таблица квадратуры с отметкой пропуска / дребезга (−127),
+//  фильтр дребезга DEBOUNCE_US между сменами состояния, STEPS_PER_DETENT = 4 состояния на один физический щелчок,
+//  detentPos — щелчки, rawPos — состояния. Команды в мониторе порта, как в рабочем скетче: s — уровни пинов,
+//  p — положения, r — обнулить счётчики. Сверху — то, что нужно «Машинисту»: строка для программы, кнопки, упоры
+//  рычагов. Было (версии 3…8): прерывания PCINT, счёт «по двум кнопкам», положения по движениям, деление на 2.
 //
-//  Плата: Arduino Uno. Порт: 115200 бод ([ИЗМЕНЕНО 07.12.2026, третья правка] было 9600; «Машинист» подбирает сам). Раз в 200 мс плата шлёт строку (её разбирает Исходники\Машинист\Pult.cs):
+//  Плата: Arduino Uno / Nano. Порт: 115200 бод («Машинист» подбирает скорость порта сам).
+//  Раз в 200 мс (и сразу, когда рычаг сменил положение или нажали / отпустили кнопку) плата шлёт строку —
+//  её разбирает Исходники\Машинист\Pult.cs:
 //
-//    ENC_REV: 0 | ENC_SPD: -3 | Buttons: B1[A1]=0 B2[A2]=0 B3[A0]=1
+//    ENC_REV: 0 | ENC_SPD: 0 | SPD_MAX: 2 | Buttons: B1[A1]=0 B2[A2]=0 B3[A0]=0 | raw REV=0 SPD=0
 //
-//    ENC_REV — положение рычага «Реверс»: −1 назад, 0 нейтраль, 1 вперёд (версия 3; было — щелчки).
-//    ENC_SPD — сколько щелчков от включения платы насчитал энкодер «Скорость» (вперёд — плюс, назад — минус).
-//    Программа смотрит, на сколько число изменилось с прошлой строки, поэтому щелчки не теряются, даже если
-//    строка пропала.
-//    Плату включать с рычагом «Реверс» в НЕЙТРАЛИ (с неё начинается положение 0); сбилось (включили не в нейтрали) —
-//    довести рычаг до упора: дальше упора положение не уходит, и всё сходится.
+//    ENC_REV — положение рычага «Реверс»: −1 назад, 0 нейтраль, 1 вперёд (щелчок = одно положение).
+//    ENC_SPD — положение рычага «Скорость» от нейтрали: назад до упора −3 (скорость 0), вперёд 1, 2.
+//    SPD_MAX — сколько положений «Скорости» вперёд (программа делит на них предел скорости локомотива).
+//    raw — состояния энкодеров (rawPos, 4 на щелчок) — для настройки, программа их не читает.
 //
-//  Что делает «Машинист» (версия 1.12):
-//    • рычаг «Реверс» — реверсор: вперёд — «Вперёд», нейтраль — «0» (стоп), назад — «Назад»;
-//      кнопки «Назад / Стоп / Вперёд» в окне тоже работают, положение реверсора подсвечено рамкой;
-//    • энкодер «Скорость» — щелчок = ±5 км/ч (0…80 у маневрового CKD6E, 0…120 у поездного ТЭ33А), ползунок в окне
-//      повторяет; подвинули ползунок мышью — энкодер продолжит от нового значения;
-//    • кнопки: BTN1 — «Прицепить», BTN2 — «Отцепить последний вагон», BTN3 — звук поезда (что на какой кнопке —
-//      файл «пульт.txt»).
+//  Положения не уходят дальше упоров (REV_MIN…REV_MAX, SPD_MIN…SPD_MAX): лишний щелчок у упора не в счёт, и счёт
+//  сходится сам, когда рычаг довели до упора. Плату включать / пульт подключать с рычагами в НЕЙТРАЛИ (с неё
+//  начинается положение 0) — или поставить рычаги в нейтраль и отправить «r» в мониторе порта.
 //
-//  Подключение (как в тестовом скетче):
+//  Что делает «Машинист»:
+//    • «Реверс» — реверсор: вперёд — «Вперёд», нейтраль — «0» (стоп), назад — «Назад»;
+//    • «Скорость» — позиции делят предел скорости (CKD6E до 80 км/ч, ТЭ33А до 120 км/ч); ползунок в окне повторяет;
+//    • кнопки: BTN1 — «Прицепить», BTN2 — «Отцепить последний вагон», BTN3 — звук поезда, пока нажата
+//      (что на какой кнопке — файл «пульт.txt»).
+//
+//  Подключение:
 //    • энкодер «Реверс»:   CLK — D10, DT — D11, «+» — 5V, GND — GND;
 //    • энкодер «Скорость»: CLK — D12, DT — D13, «+» — 5V, GND — GND;
 //    • кнопки — между пином и GND: BTN1 — A1, BTN2 — A2, BTN3 — A0 (подтяжка в плате, резисторы не нужны).
-//
-//  [ИЗМЕНЕНО 07.12.2026, вторая правка] Нажатие и отпускание кнопки — строка СРАЗУ (не ждать 200 мс): звук поезда
-//  по BTN3 начинается без задержки и стихает, как только кнопку отпустили.
-//  Энкодеры читаются по прерыванию смены уровня (PCINT0: D8…D13), поэтому щелчки не теряются, пока плата шлёт
-//  строку. Если энкодер считает не в ту сторону — поставьте REV_INVERT / SPD_INVERT = true. Если щелчок
-//  засчитывается через раз — ENC_DIV / REV_STEPS (шагов на положение). [08.12.2026] ENC_HALF больше нет.
 // =====================================================================
 
 const uint8_t REV_CLK = 10;   // PB2
@@ -75,139 +43,177 @@ const uint8_t REV_DT  = 11;   // PB3
 const uint8_t SPD_CLK = 12;   // PB4
 const uint8_t SPD_DT  = 13;   // PB5
 
-// [ИЗМЕНЕНО 07.12.2026, третья правка] на пульте оба считали наоборот — развёрнуты (было false / false)
-// [ИЗМЕНЕНО 08.12.2026] «Реверс» снова показывал наоборот — false; «Скорость» — false (выставлено на пульте)
-const bool REV_INVERT = false;   // реверс считает наоборот — поменять true / false
-const bool SPD_INVERT = true;   // скорость считает наоборот — поменять true / false
-// [ДОБАВЛЕНО 07.12.2026, третья правка] за один щелчок счётчик менялся на 2 — делим (1 — не делить)
-const uint8_t ENC_DIV = 2;
-// [ДОБАВЛЕНО 07.12.2026, третья правка] рычаг «Реверс»: шагов счётчика на одно положение (нейтраль → упор) — по
-// проверке на пульте 2; движение считается законченным, когда счёт не меняется REV_SETTLE_MS
-const int8_t REV_STEPS = 2;
-const unsigned long REV_SETTLE_MS = 120;   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] — для обоих рычагов (LEVER_SETTLE_MS)
-#define LEVER_SETTLE_MS REV_SETTLE_MS
-// [ИЗМЕНЕНО 08.12.2026] рычаг «Скорость»: ниже нуля не уходит (упор в нуле); после включения 0,3 с счёт не идёт и обнуляется
-// [ИЗМЕНЕНО 08.12.2026, третья правка] счёт рычага «Скорость» — в щелчках от заднего упора: 0 — задний упор, SPD_MAX — передний
-const long SPD_MIN = 0;
-const long SPD_MAX = 5;    // передний упор (щелчков от заднего)
-const long SPD_ZERO = 3;   // [ИЗМЕНЕНО 08.12.2026, третья правка] нейтраль (щелчков от заднего упора): здесь ENC_SPD = 0, raw SPD = 0
-const unsigned long BOOT_SETTLE_MS = 300;
+// Поставьте true, если для конкретного энкодера нужно поменять +1 и -1 местами (как в рабочем скетче — false)
+const bool REV_INVERT = false;
+const bool SPD_INVERT = false;
 
+// Сколько квадратурных состояний приходится на 1 физический щелчок (обычно 4)
+const int8_t STEPS_PER_DETENT = 4;
+
+// Минимальный интервал между сменами состояния в микросекундах (фильтр дребезга)
+const unsigned long DEBOUNCE_US = 800;
+
+// Упоры рычагов — в щелчках от нейтрали (дальше счёт не уходит)
+const long REV_MIN = -1, REV_MAX = 1;   // «Реверс»: назад / вперёд
+const long SPD_MIN = -3, SPD_MAX = 2;   // «Скорость»: назад до упора 3 щелчка, вперёд 2
+
+// Печатать каждый щелчок отдельной строкой («REV -> +1 | detent: …», как в рабочем скетче) — для проверки
+const bool PRINT_STEPS = false;
+
+// Кнопки
 const uint8_t BTN_COUNT = 3;
 const uint8_t BTN_PINS[BTN_COUNT] = {A1, A2, A0};             // BTN1, BTN2, BTN3
 const char *const BTN_NAMES[BTN_COUNT] = {"A1", "A2", "A0"};   // для строки: B1[A1]=…
+const unsigned long BTN_DEBOUNCE_MS = 40;   // смена принимается сразу по первому фронту, следующие 40 мс — нет
 
-const unsigned long REPORT_MS = 200;      // строка — раз в 200 мс (программа считает пульт «замолчавшим» через 3 с)
-const unsigned long BTN_DEBOUNCE_MS = 40; // как в тестовом скетче
-// [ИЗМЕНЕНО 07.12.2026, третья правка] 115200 бод (было 9600): строка идёт ~5 мс вместо ~60 — кнопка без задержки.
-// «Машинист» скорость порта подбирает сам (115200, потом 9600)
+const unsigned long REPORT_MS = 200;   // строка — раз в 200 мс (программа считает пульт «замолчавшим» через 3 с)
 const unsigned long BAUD = 115200;
 
-// ---------------- энкодеры (прерывание) ----------------
-// [ИЗМЕНЕНО 08.12.2026, шестая правка] энкодер = две кнопки (CLK — первая, DT — вторая) и счётчик их шагов
-struct Enc
-{
-  uint8_t clkBit, dtBit;   // биты порта B: первая кнопка (CLK), вторая (DT)
-  bool invert;             // считать наоборот (REV_INVERT / SPD_INVERT)
-  uint8_t rest;            // уровни кнопок в покое (бит 1 — CLK, бит 0 — DT), берутся при включении
-  int8_t first;            // кто замкнулся первым в этом щелчке: +1 — первая (CLK), −1 — вторая (DT), 0 — никто
-  bool sawA, sawB;         // замыкалась ли первая / вторая за этот щелчок
-  int8_t last;             // какая замкнута одна перед покоем: +1 — первая, −1 — вторая, 0 — обе / никакая
-  volatile long counter;   // СЧЁТЧИК: сумма шагов (+1 / −1)
+// ---------------- энкодеры (из рабочего скетча) ----------------
+
+// Таблица переходов квадратуры: индекс = (prevState << 2) | currState
+//  +1 = по часовой, -1 = против часовой, 0 = без движения, -127 = пропуск / дребезг
+const int8_t QUAD_TABLE[16] = {
+   0,   -1,   +1, -127,
+  +1,    0, -127,   -1,
+  -1, -127,    0,   +1,
+-127,   +1,   -1,    0
 };
 
-Enc encRev = { 2, 3, REV_INVERT, 0b11, 0, false, false, 0, 0 };
-Enc encSpd = { 4, 5, SPD_INVERT, 0b11, 0, false, false, 0, 0 };
+struct Encoder {
+  const char* name;
+  uint8_t clkPin;
+  uint8_t dtPin;
+  bool invert;
+  uint8_t lastState;
+  unsigned long lastChangeUs;
+  int8_t quarterCount;
+  long detentPos;   // щелчки = положение рычага (в пределах упоров)
+  long rawPos;      // квадратурные состояния
+  long minPos;      // упоры (добавлено для «Машиниста»)
+  long maxPos;
+};
 
-/// [ИЗМЕНЕНО 08.12.2026, шестая правка] Один шаг по двум кнопкам (вызывается на каждую смену уровня D10…D13).
-inline void stepEnc(Enc &e, uint8_t pinb)
-{
-  bool a = ((pinb >> e.clkBit) & 1) != ((e.rest >> 1) & 1);   // первая кнопка замкнута (не как в покое)
-  bool b = ((pinb >> e.dtBit) & 1) != (e.rest & 1);           // вторая кнопка замкнута
-  if (!a && !b)   // обе в покое — щелчок закончен
-  {
-    // пройден насквозь: замыкались обе, первой — одна, последней разомкнулась другая
-    if (e.first != 0 && e.sawA && e.sawB && e.last == -e.first)
-      e.counter += e.invert ? -e.first : e.first;
-    e.first = e.last = 0;
-    e.sawA = e.sawB = false;
+Encoder revEnc = {"REV", REV_CLK, REV_DT, REV_INVERT, 0, 0, 0, 0, 0, REV_MIN, REV_MAX};
+Encoder spdEnc = {"SPD", SPD_CLK, SPD_DT, SPD_INVERT, 0, 0, 0, 0, 0, SPD_MIN, SPD_MAX};
+
+bool sendNow = false;   // положение рычага сменилось / кнопку нажали или отпустили — строка сразу
+
+uint8_t readQuadState(const Encoder& enc) {
+  uint8_t clk = digitalRead(enc.clkPin) ? 1 : 0;
+  uint8_t dt  = digitalRead(enc.dtPin) ? 1 : 0;
+  return (clk << 1) | dt;
+}
+
+void emitStep(Encoder& enc, int8_t stepDir) {
+  // stepDir: +1 или -1; у упора дальше не идёт
+  long p = enc.detentPos + stepDir;
+  if (p < enc.minPos || p > enc.maxPos) return;
+  enc.detentPos = p;
+  sendNow = true;
+  if (!PRINT_STEPS) return;
+  Serial.print(enc.name);
+  Serial.print(" -> ");
+  if (stepDir > 0) {
+    Serial.print("+1");
+  } else {
+    Serial.print("-1");
+  }
+  Serial.print(" | detent: ");
+  Serial.print(enc.detentPos);
+  Serial.print(" (raw: ");
+  Serial.print(enc.rawPos);
+  Serial.println(")");
+}
+
+void updateEncoder(Encoder& enc) {
+  uint8_t state = readQuadState(enc);
+  if (state == enc.lastState) {
     return;
   }
-  // кто раньше: только пока обе ещё не замыкались (обе сразу — направление не понять, first остаётся 0)
-  if (e.first == 0 && !(e.sawA && e.sawB)) e.first = a && !b ? 1 : b && !a ? -1 : 0;
-  if (a) e.sawA = true;
-  if (b) e.sawB = true;
-  e.last = a && !b ? 1 : b && !a ? -1 : 0;
+
+  unsigned long now = micros();
+  if ((now - enc.lastChangeUs) < DEBOUNCE_US) {
+    return;
+  }
+
+  uint8_t idx = (enc.lastState << 2) | state;
+  int8_t dir = QUAD_TABLE[idx];
+
+  enc.lastState = state;
+  enc.lastChangeUs = now;
+
+  if (dir == -127) {
+    if (PRINT_STEPS) {
+      Serial.print(enc.name);
+      Serial.println(" -> 0 (SKIP/BOUNCE)");
+    }
+    return;
+  }
+
+  if (dir == 0) {
+    return;
+  }
+
+  if (enc.invert) {
+    dir = -dir;
+  }
+
+  enc.rawPos += dir;
+  enc.quarterCount += dir;
+
+  if (enc.quarterCount >= STEPS_PER_DETENT) {
+    enc.quarterCount -= STEPS_PER_DETENT;
+    emitStep(enc, +1);
+  } else if (enc.quarterCount <= -STEPS_PER_DETENT) {
+    enc.quarterCount += STEPS_PER_DETENT;
+    emitStep(enc, -1);
+  }
 }
 
-ISR(PCINT0_vect)
-{
-  uint8_t pinb = PINB;
-  stepEnc(encRev, pinb);
-  stepEnc(encSpd, pinb);
+void resetCounters() {
+  revEnc.detentPos = 0;
+  revEnc.rawPos = 0;
+  revEnc.quarterCount = 0;
+  spdEnc.detentPos = 0;
+  spdEnc.rawPos = 0;
+  spdEnc.quarterCount = 0;
 }
 
-// [ДОБАВЛЕНО 07.12.2026, третья правка] положение рычага по его движениям (см. начало файла)
-// [ИЗМЕНЕНО 08.12.2026, четвёртая правка] один код для «Реверса» и «Скорости» (было — только «Реверс», trackReverser)
-struct Lever
-{
-  Enc *enc;
-  int pos;                 // положение: «Реверс» −1…1, «Скорость» −SPD_ZERO…SPD_MAX − SPD_ZERO
-  int lo, hi;              // упоры
-  int8_t steps;            // шагов счётчика на одно положение
-  long ref, last;          // счёт в конце прошлого движения; последний увиденный счёт
-  unsigned long movedAt;   // когда счёт менялся последний раз
-};
-
-Lever leverRev = { &encRev, 0, -1, 1, REV_STEPS, 0, 0, 0 };
-Lever leverSpd = { &encSpd, 0, (int)(SPD_MIN - SPD_ZERO), (int)(SPD_MAX - SPD_ZERO), (int8_t)ENC_DIV, 0, 0, 0 };
-bool sendNow = false;              // [ИЗМЕНЕНО 07.12.2026, вторая правка] кнопку нажали / отпустили (и рычаг встал) — строка сразу
-
-long readClicks(Enc &e);
-// [ИЗМЕНЕНО 08.12.2026, пятая правка] объявление здесь, после struct Lever: иначе Arduino IDE сама вставляет его в
-// начало файла, где Lever ещё не объявлен, — «variable or field 'trackLever' declared void»
-void trackLever(Lever &L);
-
-void trackLever(Lever &L)
-{
-  unsigned long now = millis();
-  long v = readClicks(*L.enc);
-  if (v != L.last) { L.last = v; L.movedAt = now; return; }
-  if (v == L.ref || now - L.movedAt < LEVER_SETTLE_MS) return;
-  long net = v - L.ref;   // на сколько шагов сдвинули за движение
-  long a = net > 0 ? net : -net;
-  // положений: шаги ÷ steps (лишний шаг не в счёт: 3 шага при steps = 2 — одно положение), хоть одно — если сдвинули
-  long n = a / L.steps;
-  if (n < 1) n = 1;
-  long p = L.pos + (net < 0 ? -n : n);
-  L.pos = p > L.hi ? L.hi : p < L.lo ? L.lo : (int)p;   // дальше упора не уходит
-  L.ref = v;
-  sendNow = true;
+void printPinStates() {
+  Serial.print("PINS [REV CLK=");
+  Serial.print(digitalRead(REV_CLK));
+  Serial.print(" DT=");
+  Serial.print(digitalRead(REV_DT));
+  Serial.print(" | SPD CLK=");
+  Serial.print(digitalRead(SPD_CLK));
+  Serial.print(" DT=");
+  Serial.print(digitalRead(SPD_DT));
+  Serial.println("]");
 }
 
-long readClicks(Enc &e)
-{
-  noInterrupts();
-  long v = e.counter;
-  interrupts();
-  return v;
+void printPositions() {
+  Serial.print("POS [REV detent=");
+  Serial.print(revEnc.detentPos);
+  Serial.print(" raw=");
+  Serial.print(revEnc.rawPos);
+  Serial.print(" | SPD detent=");
+  Serial.print(spdEnc.detentPos);
+  Serial.print(" raw=");
+  Serial.print(spdEnc.rawPos);
+  Serial.println("]");
 }
 
 // ---------------- кнопки ----------------
 bool stable[BTN_COUNT];      // принятое состояние: true — нажата
-bool lastRaw[BTN_COUNT];
 bool latched[BTN_COUNT];     // нажатие с прошлой строки (короткое нажатие не теряется)
 unsigned long lastChange[BTN_COUNT];
 
-void pollButtons()
-{
+void pollButtons() {
   unsigned long now = millis();
-  for (uint8_t i = 0; i < BTN_COUNT; i++)
-  {
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
     bool raw = digitalRead(BTN_PINS[i]) == LOW;   // INPUT_PULLUP: нажата — LOW
-    // [ИЗМЕНЕНО 07.12.2026, третья правка] смена принимается СРАЗУ по первому фронту, а следующие BTN_DEBOUNCE_MS
-    // изменения не принимаются (дребезг). Было: ждали 40 мс ровного уровня — звук запаздывал на эти 40 мс
-    lastRaw[i] = raw;
+    // смена принимается СРАЗУ по первому фронту, следующие BTN_DEBOUNCE_MS — нет (дребезг)
     if (raw == stable[i] || now - lastChange[i] < BTN_DEBOUNCE_MS) continue;
     lastChange[i] = now;
     stable[i] = raw;
@@ -216,20 +222,18 @@ void pollButtons()
   }
 }
 
-// ---------------- строка ----------------
+// ---------------- строка для «Машиниста» ----------------
 unsigned long lastReport = 0;
 
-void report()
-{
+void report() {
   Serial.print(F("ENC_REV: "));
-  Serial.print(leverRev.pos);   // [ИЗМЕНЕНО 07.12.2026, третья правка] положение рычага (было — щелчки)
+  Serial.print(revEnc.detentPos);
   Serial.print(F(" | ENC_SPD: "));
-  Serial.print(leverSpd.pos);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] положение рычага от нейтрали (было — счёт щелчков)
-  Serial.print(F(" | SPD_MAX: "));   // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиций рычага «Скорость»
-  Serial.print(SPD_MAX - SPD_ZERO);  // [ИЗМЕНЕНО 08.12.2026, третья правка] вперёд от нейтрали
+  Serial.print(spdEnc.detentPos);
+  Serial.print(F(" | SPD_MAX: "));
+  Serial.print(SPD_MAX);
   Serial.print(F(" | Buttons:"));
-  for (uint8_t i = 0; i < BTN_COUNT; i++)
-  {
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
     Serial.print(F(" B"));
     Serial.print(i + 1);
     Serial.print('[');
@@ -238,63 +242,60 @@ void report()
     Serial.print(stable[i] || latched[i] ? 1 : 0);
     latched[i] = false;
   }
-  // [ИЗМЕНЕНО 08.12.2026] сырые счётчики — для настройки (программа их не читает)
-  noInterrupts();
-  long rr = encRev.counter, rs = encSpd.counter;   // [ИЗМЕНЕНО 08.12.2026, шестая правка] счётчики
-  interrupts();
-  rs = (long)leverSpd.pos * ENC_DIV + (rs - leverSpd.ref);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] от нейтрали: положение × 2 + ещё не законченное движение
-  Serial.print(F(" | raw REV="));   // [ИЗМЕНЕНО 08.12.2026, шестая правка] raw REV — счётчик «Реверса»; raw SPD — от нейтрали
-  Serial.print(rr);
+  Serial.print(F(" | raw REV="));
+  Serial.print(revEnc.rawPos);
   Serial.print(F(" SPD="));
-  Serial.print(rs);
+  Serial.print(spdEnc.rawPos);
   Serial.print('\n');
 }
 
-void setup()
-{
+void setup() {
+  Serial.begin(BAUD);
+  while (!Serial) { ; }
+
   pinMode(REV_CLK, INPUT_PULLUP);
-  pinMode(REV_DT, INPUT_PULLUP);
+  pinMode(REV_DT,  INPUT_PULLUP);
   pinMode(SPD_CLK, INPUT_PULLUP);
-  pinMode(SPD_DT, INPUT_PULLUP);
-  for (uint8_t i = 0; i < BTN_COUNT; i++)
-  {
+  pinMode(SPD_DT,  INPUT_PULLUP);
+  for (uint8_t i = 0; i < BTN_COUNT; i++) {
     pinMode(BTN_PINS[i], INPUT_PULLUP);
-    stable[i] = lastRaw[i] = digitalRead(BTN_PINS[i]) == LOW;
+    stable[i] = digitalRead(BTN_PINS[i]) == LOW;
     latched[i] = false;
     lastChange[i] = 0;
   }
-  uint8_t pinb = PINB;
-  (void)pinb;
-  // прерывание по смене уровня на D10…D13 (PCINT2…PCINT5)
-  PCMSK0 |= _BV(PCINT2) | _BV(PCINT3) | _BV(PCINT4) | _BV(PCINT5);
-  PCIFR = _BV(PCIF0);
-  PCICR |= _BV(PCIE0);
 
-  // [ИЗМЕНЕНО 08.12.2026] 0,3 с — дребезг при включении (загрузчик мигает светодиодом на D13 = DT «Скорости») не в счёт
-  delay(BOOT_SETTLE_MS);
-  noInterrupts();
-  encRev.counter = encSpd.counter = 0;   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] рычаги при включении — в нейтрали (положение 0)
-  pinb = PINB;
-  // [ИЗМЕНЕНО 08.12.2026, шестая правка] покой кнопок энкодеров — как стоят сейчас (рычаги в нейтрали)
-  encRev.rest = (((pinb >> encRev.clkBit) & 1) << 1) | ((pinb >> encRev.dtBit) & 1);
-  encSpd.rest = (((pinb >> encSpd.clkBit) & 1) << 1) | ((pinb >> encSpd.dtBit) & 1);
-  encRev.first = encSpd.first = encRev.last = encSpd.last = 0;
-  encRev.sawA = encRev.sawB = encSpd.sawA = encSpd.sawB = false;
-  interrupts();
+  unsigned long now = micros();
+  revEnc.lastState = readQuadState(revEnc);
+  revEnc.lastChangeUs = now;
+  spdEnc.lastState = readQuadState(spdEnc);
+  spdEnc.lastChangeUs = now;
 
-  Serial.begin(BAUD);
   // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
-  Serial.print(F("DriverPult v8: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
+  Serial.println(F("DriverPult v9: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200"));
+  Serial.println(F("=== Encoder Ready (cmds: s=pins, p=pos, r=reset) ==="));
+  printPinStates();
 }
 
-void loop()
-{
+void loop() {
+  updateEncoder(revEnc);
+  updateEncoder(spdEnc);
   pollButtons();
-  trackLever(leverRev);   // [ДОБАВЛЕНО 07.12.2026, третья правка]
-  trackLever(leverSpd);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка]
+
+  if (Serial.available() > 0) {
+    char cmd = Serial.read();
+    if (cmd == 's' || cmd == 'S') {
+      printPinStates();
+    } else if (cmd == 'p' || cmd == 'P') {
+      printPositions();
+    } else if (cmd == 'r' || cmd == 'R') {
+      resetCounters();
+      Serial.println("Counters reset to 0");
+      sendNow = true;
+    }
+  }
+
   unsigned long now = millis();
-  if (sendNow || now - lastReport >= REPORT_MS)
-  {
+  if (sendNow || now - lastReport >= REPORT_MS) {
     lastReport = now;
     sendNow = false;
     report();
