@@ -120,7 +120,11 @@ public static class TrainSound
         public int Read(float[] buffer, int offset, int count)
         {
             if (restart) { restart = false; pos = 0; gain = 0; }
-            if (!on && gain <= 0) { Array.Clear(buffer, offset, count); return count; }
+            // [ИЗМЕНЕНО 08.12.2026, одиннадцатая правка] тишина — поэлементно. Было Array.Clear: NAudio отдаёт сюда byte[] из
+            // WaveBuffer под видом float[], и Array.Clear(buffer, offset, count) очищал count БАЙТОВ — четверть буфера. В
+            // остальных трёх четвертях оставались куски уже сыгранного звука, и выход повторял их по кругу: «звук
+            // циклится» после конца файла и «искажённый» звук после отпускания кнопки.
+            if (!on && gain <= 0) { for (int i = 0; i < count; i++) buffer[offset + i] = 0; return count; }
             int ch = WaveFormat.Channels;
             for (int i = 0; i < count; i += ch)
             {
@@ -168,7 +172,7 @@ public static class TrainSound
         public int Read(float[] buffer, int offset, int count)
         {
             int n = Math.Min(count, data.Length - pos);
-            Array.Copy(data, pos, buffer, offset, n);
+            for (int i = 0; i < n; i++) buffer[offset + i] = data[pos + i];   // [ИЗМЕНЕНО 08.12.2026, одиннадцатая правка] не Array.Copy (см. LoopSource.Read)
             pos += n;
             return n;
         }
