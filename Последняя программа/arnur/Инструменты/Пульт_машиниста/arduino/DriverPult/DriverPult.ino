@@ -26,6 +26,11 @@
 //  3 щелчка. Ноль показаний — в НЕЙТРАЛИ (SPD_ZERO): ENC_SPD и raw SPD считаются от неё, назад от нейтрали —
 //  −1…−3 (скорость 0), вперёд — 1…(SPD_MAX − SPD_ZERO). Упоры по-прежнему выравнивают счёт. В строке SPD_MAX —
 //  позиций ВПЕРЁД от нейтрали. Направление «Скорости» — как выставлено на пульте (SPD_INVERT = true).
+//  [ИЗМЕНЕНО 08.12.2026, четвёртая правка] версия 7 — «Скорость» сбивалась: показание шло за каждым щелчком счётчика, а не за тем, где рычаг
+//  встал (лишний / потерянный шаг сдвигал всё дальше). Теперь — как у «Реверса» (там работает): положение меняется
+//  по ЗАКОНЧЕННОМУ движению рычага (счёт не менялся LEVER_SETTLE_MS): сдвиг на N положений = шаги ÷ 2 (лишний или
+//  потерянный шаг не в счёт, хоть на 1 положение — если рычаг сдвинули), дальше упоров (−3 … 2) не уходит. Один
+//  общий код у обоих рычагов (Lever, trackLever).
 //
 //  Плата: Arduino Uno. Порт: 115200 бод ([ИЗМЕНЕНО 07.12.2026, третья правка] было 9600; «Машинист» подбирает сам). Раз в 200 мс плата шлёт строку (её разбирает Исходники\Машинист\Pult.cs):
 //
@@ -73,7 +78,8 @@ const uint8_t ENC_DIV = 2;
 // [ДОБАВЛЕНО 07.12.2026, третья правка] рычаг «Реверс»: шагов счётчика на одно положение (нейтраль → упор) — по
 // проверке на пульте 2; движение считается законченным, когда счёт не меняется REV_SETTLE_MS
 const int8_t REV_STEPS = 2;
-const unsigned long REV_SETTLE_MS = 120;
+const unsigned long REV_SETTLE_MS = 120;   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] — для обоих рычагов (LEVER_SETTLE_MS)
+#define LEVER_SETTLE_MS REV_SETTLE_MS
 // [ИЗМЕНЕНО 08.12.2026] рычаг «Скорость»: ниже нуля не уходит (упор в нуле); после включения 0,3 с счёт не идёт и обнуляется
 // [ИЗМЕНЕНО 08.12.2026, третья правка] счёт рычага «Скорость» — в щелчках от заднего упора: 0 — задний упор, SPD_MAX — передний
 const long SPD_MIN = 0;
@@ -106,7 +112,9 @@ struct Enc
 };
 
 Enc encRev = { 2, 3, 0, 0, 0, REV_INVERT, 0, 1, false, 0 };
-Enc encSpd = { 4, 5, 0, 0, 0, SPD_INVERT, 0, ENC_DIV, true, 0 };
+// [ИЗМЕНЕНО 08.12.2026, четвёртая правка] «Скорость» — сырые шаги без деления и без упоров в счётчике: положение считает trackLever (было: деление
+// на ENC_DIV и упоры прямо в счётчике — показание за каждым щелчком)
+Enc encSpd = { 4, 5, 0, 0, 0, SPD_INVERT, 0, 1, false, 0 };
 
 // та же таблица, что в тестовом скетче: шаг квадратуры по (прошлое, сейчас)
 const int8_t QDEC[16] = { 0, -1, 1, 0,  1, 0, 0, -1,  -1, 0, 0, 1,  0, 1, -1, 0 };
@@ -158,28 +166,38 @@ ISR(PCINT0_vect)
   stepEnc(encSpd, pinb);
 }
 
-// [ДОБАВЛЕНО 07.12.2026, третья правка] положение рычага «Реверс» по его движениям (см. начало файла)
-int revPos = 0;                    // −1 назад, 0 нейтраль, 1 вперёд
-long revRef = 0, revLast = 0;      // счёт в конце прошлого движения; последний увиденный счёт
-unsigned long revMovedAt = 0;      // когда счёт менялся последний раз
+// [ДОБАВЛЕНО 07.12.2026, третья правка] положение рычага по его движениям (см. начало файла)
+// [ИЗМЕНЕНО 08.12.2026, четвёртая правка] один код для «Реверса» и «Скорости» (было — только «Реверс», trackReverser)
+struct Lever
+{
+  Enc *enc;
+  int pos;                 // положение: «Реверс» −1…1, «Скорость» −SPD_ZERO…SPD_MAX − SPD_ZERO
+  int lo, hi;              // упоры
+  int8_t steps;            // шагов счётчика на одно положение
+  long ref, last;          // счёт в конце прошлого движения; последний увиденный счёт
+  unsigned long movedAt;   // когда счёт менялся последний раз
+};
+
+Lever leverRev = { &encRev, 0, -1, 1, REV_STEPS, 0, 0, 0 };
+Lever leverSpd = { &encSpd, 0, (int)(SPD_MIN - SPD_ZERO), (int)(SPD_MAX - SPD_ZERO), (int8_t)ENC_DIV, 0, 0, 0 };
 bool sendNow = false;              // [ИЗМЕНЕНО 07.12.2026, вторая правка] кнопку нажали / отпустили (и рычаг встал) — строка сразу
 
 long readClicks(Enc &e);
 
-void trackReverser()
+void trackLever(Lever &L)
 {
   unsigned long now = millis();
-  long v = readClicks(encRev);
-  if (v != revLast) { revLast = v; revMovedAt = now; return; }
-  if (v == revRef || now - revMovedAt < REV_SETTLE_MS) return;
-  long net = v - revRef;   // на сколько шагов сдвинули за движение
+  long v = readClicks(*L.enc);
+  if (v != L.last) { L.last = v; L.movedAt = now; return; }
+  if (v == L.ref || now - L.movedAt < LEVER_SETTLE_MS) return;
+  long net = v - L.ref;   // на сколько шагов сдвинули за движение
   long a = net > 0 ? net : -net;
-  // до полутора положений (1…3 шага при REV_STEPS = 2) — одно положение, больше — два (рывок от упора до упора)
-  long steps = a <= REV_STEPS + REV_STEPS / 2 ? 1 : 2;
-  if (net < 0) steps = -steps;
-  long p = revPos + steps;
-  revPos = p > 1 ? 1 : p < -1 ? -1 : (int)p;   // дальше упора не уходит
-  revRef = v;
+  // положений: шаги ÷ steps (лишний шаг не в счёт: 3 шага при steps = 2 — одно положение), хоть одно — если сдвинули
+  long n = a / L.steps;
+  if (n < 1) n = 1;
+  long p = L.pos + (net < 0 ? -n : n);
+  L.pos = p > L.hi ? L.hi : p < L.lo ? L.lo : (int)p;   // дальше упора не уходит
+  L.ref = v;
   sendNow = true;
 }
 
@@ -220,9 +238,9 @@ unsigned long lastReport = 0;
 void report()
 {
   Serial.print(F("ENC_REV: "));
-  Serial.print(revPos);   // [ИЗМЕНЕНО 07.12.2026, третья правка] положение рычага (было — щелчки)
+  Serial.print(leverRev.pos);   // [ИЗМЕНЕНО 07.12.2026, третья правка] положение рычага (было — щелчки)
   Serial.print(F(" | ENC_SPD: "));
-  Serial.print(readClicks(encSpd) - SPD_ZERO);   // [ИЗМЕНЕНО 08.12.2026, третья правка] от нейтрали (было — от заднего упора)
+  Serial.print(leverSpd.pos);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] положение рычага от нейтрали (было — счёт щелчков)
   Serial.print(F(" | SPD_MAX: "));   // [ИЗМЕНЕНО 08.12.2026, вторая правка] позиций рычага «Скорость»
   Serial.print(SPD_MAX - SPD_ZERO);  // [ИЗМЕНЕНО 08.12.2026, третья правка] вперёд от нейтрали
   Serial.print(F(" | Buttons:"));
@@ -240,6 +258,7 @@ void report()
   noInterrupts();
   long rr = encRev.raw, rs = encSpd.raw;
   interrupts();
+  rs = (long)leverSpd.pos * ENC_DIV + (rs - leverSpd.ref);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] от нейтрали: положение × 2 + ещё не законченное движение
   Serial.print(F(" | raw REV="));
   Serial.print(rr);
   Serial.print(F(" SPD="));
@@ -271,8 +290,7 @@ void setup()
   // [ИЗМЕНЕНО 08.12.2026] 0,3 с — дребезг при включении (загрузчик мигает светодиодом на D13 = DT «Скорости») не в счёт
   delay(BOOT_SETTLE_MS);
   noInterrupts();
-  encRev.clicks = encRev.raw = encSpd.raw = 0;
-  encSpd.clicks = SPD_ZERO;   // [ИЗМЕНЕНО 08.12.2026, третья правка] при включении рычаг считается в нейтрали
+  encRev.clicks = encRev.raw = encSpd.clicks = encSpd.raw = 0;   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка] рычаги при включении — в нейтрали (положение 0)
   encRev.sub = encSpd.sub = encRev.acc = encSpd.acc = 0;
   pinb = PINB;
   encRev.prev = (((pinb >> encRev.clkBit) & 1) << 1) | ((pinb >> encRev.dtBit) & 1);
@@ -281,13 +299,14 @@ void setup()
 
   Serial.begin(BAUD);
   // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
-  Serial.print(F("DriverPult v6: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
+  Serial.print(F("DriverPult v7: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
 }
 
 void loop()
 {
   pollButtons();
-  trackReverser();   // [ДОБАВЛЕНО 07.12.2026, третья правка]
+  trackLever(leverRev);   // [ДОБАВЛЕНО 07.12.2026, третья правка]
+  trackLever(leverSpd);   // [ИЗМЕНЕНО 08.12.2026, четвёртая правка]
   unsigned long now = millis();
   if (sendNow || now - lastReport >= REPORT_MS)
   {
