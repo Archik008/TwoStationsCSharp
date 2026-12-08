@@ -42,6 +42,7 @@ namespace DriverApp;
 //  (ползунок повторяет; мышью — энкодер продолжит от нового). Кнопки: BTN1 — «Прицепить», BTN2 — «Отцепить
 //  последний вагон», BTN3 — звук поезда (TrainSound, mp3: «sound=» в «пульт.txt», по умолчанию
 //  Звуки\звук_поезда.mp3 рядом с Driver.exe). В окне — «🔊 Звук поезда» (проверить звук без пульта).
+//  [ИЗМЕНЕНО 08.12.2026] Скетч v4: «Скорость» — рычаг с упором в нуле, ENC_SPD — положение (деление — 5 км/ч), скорость — по нему.
 //  [ИЗМЕНЕНО 03.12.2026, четвёртая правка] Скорость — от 0 (было от 5): 0 — локомотив стоит, ход не сбрасывается
 //  (станция: DriveKmh = −1 → в списке kmh = −1, здесь — 0, LocoKmh).
 //  [ИЗМЕНЕНО 03.12.2026, шестая правка] «Режим» → «Тип локомотива»: маневровый — тепловоз CKD6E, до 80 км/ч, поездной —
@@ -728,18 +729,22 @@ public class DriverPanel : FlowLayoutPanel
     /// реверсор назад / 0 / вперёд (за один раз — не дальше соседнего положения на щелчок).</summary>
     void OnEncoders(Pult.Data d)
     {
+        bool first = !encHave;
         if (!encHave)   // первая строка: от неё считаем
         {
             (encRev, encSpd, encHave, potHave) = (d.Rev, d.Spd, true, true);
             ShowRev();
         }
-        long ds = d.Spd - encSpd;
+        // [ИЗМЕНЕНО 08.12.2026] ENC_SPD (скетч v4) — положение рычага «Скорость» от нуля (деление — 5 км/ч): скорость по положению,
+        // ползунок повторяет; подвинули ползунок мышью — действует, пока рычаг не сдвинут. Было: ±5 за щелчок от
+        // прошлого (на нуле рычага набегало −2)
+        bool spdMoved = first || d.Spd != encSpd;
         // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] ENC_REV (скетч v3) — положение рычага −1 / 0 / 1: рычаг сменил положение — ход (было: щелчки, ±1 за
         // щелчок от прошлого — на нейтрали набегало −3 или 1)
         int lever = Math.Sign(d.Rev), was = Math.Sign(encRev);
         (encRev, encSpd) = (d.Rev, d.Spd);
-        if (ds != 0 && !slider.Dragging)
-            slider.Value = (int)Math.Clamp(slider.Value + ds * SpeedSlider.Step, SpeedSlider.Min, slider.Max);
+        if (spdMoved && !slider.Dragging)
+            slider.Value = (int)Math.Clamp(Math.Max(0, d.Spd) * SpeedSlider.Step, SpeedSlider.Min, slider.Max);   // [ИЗМЕНЕНО 08.12.2026]
         SendPotSpeed();
         if (lever != was)
         {

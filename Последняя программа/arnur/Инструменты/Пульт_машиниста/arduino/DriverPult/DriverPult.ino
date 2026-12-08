@@ -11,6 +11,14 @@
 //      остановились (REV_SETTLE_MS) — на одно положение в ту сторону (рывок через нейтраль — на два); щелчок,
 //      посчитанный как 1 или 3 шага вместо 2, — всё равно одно положение; дальше упора положение не уходит.
 //      Поэтому ошибка в шаг счётчика не накапливается.
+//  [ИЗМЕНЕНО 08.12.2026] версия 4 — по проверке на пульте:
+//    • «Реверс» показывал наоборот — REV_INVERT = false (было true); направление «Скорости» — как выставили на
+//      пульте (SPD_INVERT = false);
+//    • «Скорость» — тоже РЫЧАГ с упором в нуле: ENC_SPD не уходит ниже 0 (SPD_MIN), довели до упора — снова 0
+//      (было: на нуле показывал −2). «Машинист» ставит скорость по положению рычага: деление — 5 км/ч;
+//    • плата перезагружается, когда программа открывает порт: счёт начинается с того места, где рычаги стоят в
+//      этот момент. Поэтому 0,3 с после включения счёт не идёт и обнуляется (дребезг при включении — не в счёт);
+//    • в конце строки — «сырые» счётчики: raw REV=… SPD=… (для настройки; программа их не читает).
 //
 //  Плата: Arduino Uno. Порт: 115200 бод ([ИЗМЕНЕНО 07.12.2026, третья правка] было 9600; «Машинист» подбирает сам). Раз в 200 мс плата шлёт строку (её разбирает Исходники\Машинист\Pult.cs):
 //
@@ -49,8 +57,9 @@ const uint8_t SPD_CLK = 12;   // PB4
 const uint8_t SPD_DT  = 13;   // PB5
 
 // [ИЗМЕНЕНО 07.12.2026, третья правка] на пульте оба считали наоборот — развёрнуты (было false / false)
-const bool REV_INVERT = true;    // реверс считает наоборот — поменять true / false
-const bool SPD_INVERT = true;    // скорость считает наоборот — поменять true / false
+// [ИЗМЕНЕНО 08.12.2026] «Реверс» снова показывал наоборот — false; «Скорость» — false (выставлено на пульте)
+const bool REV_INVERT = false;   // реверс считает наоборот — поменять true / false
+const bool SPD_INVERT = false;   // скорость считает наоборот — поменять true / false
 const bool ENC_HALF   = false;   // щелчок засчитывается через раз — true
 // [ДОБАВЛЕНО 07.12.2026, третья правка] за один щелчок счётчик менялся на 2 — делим (1 — не делить)
 const uint8_t ENC_DIV = 2;
@@ -58,6 +67,9 @@ const uint8_t ENC_DIV = 2;
 // проверке на пульте 2; движение считается законченным, когда счёт не меняется REV_SETTLE_MS
 const int8_t REV_STEPS = 2;
 const unsigned long REV_SETTLE_MS = 120;
+// [ИЗМЕНЕНО 08.12.2026] рычаг «Скорость»: ниже нуля не уходит (упор в нуле); после включения 0,3 с счёт не идёт и обнуляется
+const long SPD_MIN = 0;
+const unsigned long BOOT_SETTLE_MS = 300;
 
 const uint8_t BTN_COUNT = 3;
 const uint8_t BTN_PINS[BTN_COUNT] = {A1, A2, A0};             // BTN1, BTN2, BTN3
@@ -79,10 +91,12 @@ struct Enc
   bool invert;
   int8_t sub;              // [ДОБАВЛЕНО 07.12.2026, третья правка] шаги внутри щелчка (деление)
   uint8_t div;             // [ДОБАВЛЕНО 07.12.2026, третья правка] делитель: «Скорость» — ENC_DIV, «Реверс» — 1
+  bool floorZero;          // [ИЗМЕНЕНО 08.12.2026] ниже SPD_MIN не уходит (рычаг «Скорость» с упором в нуле)
+  volatile long raw;       // [ИЗМЕНЕНО 08.12.2026] сырой счёт (до деления и упора) — для настройки
 };
 
-Enc encRev = { 2, 3, 0, 0, 0, REV_INVERT, 0, 1 };
-Enc encSpd = { 4, 5, 0, 0, 0, SPD_INVERT, 0, ENC_DIV };
+Enc encRev = { 2, 3, 0, 0, 0, REV_INVERT, 0, 1, false, 0 };
+Enc encSpd = { 4, 5, 0, 0, 0, SPD_INVERT, 0, ENC_DIV, true, 0 };
 
 // та же таблица, что в тестовом скетче: шаг квадратуры по (прошлое, сейчас)
 const int8_t QDEC[16] = { 0, -1, 1, 0,  1, 0, 0, -1,  -1, 0, 0, 1,  0, 1, -1, 0 };
@@ -91,9 +105,15 @@ const int8_t QDEC[16] = { 0, -1, 1, 0,  1, 0, 0, -1,  -1, 0, 0, 1,  0, 1, -1, 0 
 inline void count(Enc &e, int8_t d)
 {
   if (e.invert) d = -d;
+  e.raw += d;
   e.sub += d;
   if (e.sub >= (int8_t)e.div) { e.sub = 0; e.clicks++; }
-  else if (e.sub <= -(int8_t)e.div) { e.sub = 0; e.clicks--; }
+  else if (e.sub <= -(int8_t)e.div)
+  {
+    e.sub = 0;
+    if (!e.floorZero || e.clicks > SPD_MIN) e.clicks--;   // [ИЗМЕНЕНО 08.12.2026] упор в нуле: дальше счёт не идёт
+  }
+  if (e.floorZero && e.clicks <= SPD_MIN && e.sub < 0) e.sub = 0;   // у упора и полщелчка назад — не в счёт
 }
 
 inline void stepEnc(Enc &e, uint8_t pinb)
@@ -195,6 +215,14 @@ void report()
     Serial.print(stable[i] || latched[i] ? 1 : 0);
     latched[i] = false;
   }
+  // [ИЗМЕНЕНО 08.12.2026] сырые счётчики — для настройки (программа их не читает)
+  noInterrupts();
+  long rr = encRev.raw, rs = encSpd.raw;
+  interrupts();
+  Serial.print(F(" | raw REV="));
+  Serial.print(rr);
+  Serial.print(F(" SPD="));
+  Serial.print(rs);
   Serial.print('\n');
 }
 
@@ -219,9 +247,19 @@ void setup()
   PCIFR = _BV(PCIF0);
   PCICR |= _BV(PCIE0);
 
+  // [ИЗМЕНЕНО 08.12.2026] 0,3 с — дребезг при включении (загрузчик мигает светодиодом на D13 = DT «Скорости») не в счёт
+  delay(BOOT_SETTLE_MS);
+  noInterrupts();
+  encRev.clicks = encRev.raw = encSpd.clicks = encSpd.raw = 0;
+  encRev.sub = encSpd.sub = encRev.acc = encSpd.acc = 0;
+  pinb = PINB;
+  encRev.prev = (((pinb >> encRev.clkBit) & 1) << 1) | ((pinb >> encRev.dtBit) & 1);
+  encSpd.prev = (((pinb >> encSpd.clkBit) & 1) << 1) | ((pinb >> encSpd.dtBit) & 1);
+  interrupts();
+
   Serial.begin(BAUD);
   // приветствие: программа его пропускает, в мониторе порта видно, что прошивка та
-  Serial.print(F("DriverPult v3: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
+  Serial.print(F("DriverPult v4: REV CLK=D10 DT=D11 | SPD CLK=D12 DT=D13 | BTN1=A1 BTN2=A2 BTN3=A0 | 115200\n"));
 }
 
 void loop()
