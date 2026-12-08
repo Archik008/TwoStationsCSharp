@@ -149,8 +149,61 @@ public class TrainSim
     /// сами не трогаются, светофоры не проверяют, могут уйти на перегон и к соседу. Поезда — как раньше, по сигналам.</summary>
     public bool ManualLocos;
     public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
-    /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — StepSeconds).</summary>
-    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? StepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : StepSeconds;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — DriverStepSeconds).
+    /// [ИЗМЕНЕНО 08.12.2026, десятая правка] было 40 км/ч — StepSeconds (2 с, как у поездов по сигналам)</summary>
+    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? DriverStepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : DriverStepSeconds;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+
+    // [ДОБАВЛЕНО 08.12.2026, десятая правка] Секунд на секцию (участок) у локомотива машиниста при 40 км/ч — из файла
+    // «движение_машиниста.txt» рядом с программой (нет файла — создаётся со значением по умолчанию 30). 80 км/ч — вдвое
+    // быстрее, 20 — вдвое медленнее. Файл перечитывается, когда его сохранили (проверка раз в 2 с), — перезапуск не нужен.
+    // Поезда по сигналам — как раньше (StepSeconds, «Скорость имитации» на панели станции).
+    public const double DriverStepDefault = 30;
+    public const string DriverStepFile = "движение_машиниста.txt";
+    const string DriverStepKey = "секунд_на_секцию_при_40";
+    double driverStep = -1;
+    DateTime driverStepChecked = DateTime.MinValue, driverStepFileTime = DateTime.MinValue;
+
+    /// <summary>Секунд на секцию у локомотива машиниста при 40 км/ч (из «движение_машиниста.txt»).</summary>
+    public double DriverStepSeconds
+    {
+        get
+        {
+            var now = DateTime.UtcNow;
+            if (driverStep > 0 && (now - driverStepChecked).TotalSeconds < 2) return driverStep;
+            driverStepChecked = now;
+            string path = Path.Combine(AppContext.BaseDirectory, DriverStepFile);
+            try
+            {
+                if (!File.Exists(path))
+                    File.WriteAllText(path,
+                        "# Движение локомотива машиниста (программа «Машинист», ручное управление).\r\n" +
+                        "# Сколько секунд локомотив проходит одну секцию (участок) при скорости 40 км/ч.\r\n" +
+                        "# Быстрее — меньше: 80 км/ч — вдвое меньше, 20 км/ч — вдвое больше. Дробное — через точку или запятую.\r\n" +
+                        "# Изменили и сохранили — программа подхватит сама через пару секунд.\r\n" +
+                        $"{DriverStepKey} = {DriverStepDefault}\r\n", new System.Text.UTF8Encoding(true));
+                var time = File.GetLastWriteTimeUtc(path);
+                if (driverStep > 0 && time == driverStepFileTime) return driverStep;
+                driverStepFileTime = time;
+                double v = DriverStepDefault;
+                foreach (var raw in File.ReadAllLines(path))
+                {
+                    var line = raw.Trim();
+                    if (line.StartsWith('#') || !line.Contains('=')) continue;
+                    var kv = line.Split('=', 2);
+                    if (kv[0].Trim() != DriverStepKey) continue;
+                    if (double.TryParse(kv[1].Trim().Replace(',', '.'), System.Globalization.NumberStyles.Float,
+                                        System.Globalization.CultureInfo.InvariantCulture, out var s) && s > 0)
+                        v = Math.Clamp(s, 0.2, 3600);
+                }
+                driverStep = v;
+            }
+            catch
+            {
+                if (driverStep <= 0) driverStep = DriverStepDefault;   // папка только для чтения и т. п.
+            }
+            return driverStep;
+        }
+    }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, шестая правка] Предельная скорость локомотива машиниста по типу: маневровый —
     /// тепловоз CKD6E, до 80 км/ч; поездной — ТЭ33А, до 120 км/ч.</summary>

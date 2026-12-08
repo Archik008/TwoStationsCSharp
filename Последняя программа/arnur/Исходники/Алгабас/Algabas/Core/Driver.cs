@@ -122,7 +122,7 @@ public static class Driver
         locos = sim.Trains.Where(t => !t.Leaving && TrainSim.Drivable(t)).OrderBy(t => t.Number).Select(t => new
         {
             n = t.Number, sec = t.Head?.Label ?? "", cat = t.Category, sh = t.Shunting, dir = t.Dir.ToString(),
-            loco = Shunting.IsLoco(t), wagons = t.Wagons, step = sim.StepSeconds,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
+            loco = Shunting.IsLoco(t), wagons = t.Wagons, step = 2.0,   // [ДОБАВЛЕНО 02.12.2026] step — спидометр машиниста; [ИЗМЕНЕНО 08.12.2026, десятая правка] 2 — без скорости ползунка локомотив идёт как 40 км/ч (секция — за TrainSim.DriverStepSeconds), было sim.StepSeconds   // [ДОБАВЛЕНО 01.12.2026] поезд, поставленный ДСП, — не локомотив
             cab = (t.Driver.Length > 0 ? t.Cab : t.Dir).ToString(), driver = t.Driver, drive = t.Drive, waiting = t.Waiting,
             als = Als(t, out var sig), sig = sig?.Label ?? "", asp = sig == null ? "" : AspectInfo.Short(sig.Aspect),   // [ДОБАВЛЕНО 03.12.2026]
             kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка (0 — не задана, −1 — ползунок на 0)

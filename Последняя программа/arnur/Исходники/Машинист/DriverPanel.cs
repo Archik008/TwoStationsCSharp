@@ -283,6 +283,7 @@ public class DriverPanel : FlowLayoutPanel
     /// с ускоренной имитацией (меньше секунд на участок) — быстрее. На движение не влияет.</summary>
     void TickSpeed()
     {
+        ShowSound();   // [ДОБАВЛЕНО 08.12.2026, десятая правка] звук кончился сам / треск пульта — индикатор
         var l = Selected();
         float target = 0;
         if (l != null && l.Drive)
@@ -543,6 +544,11 @@ public class DriverPanel : FlowLayoutPanel
     // контакта, звук не включаем. Было (восьмая правка): такое нажатие продолжало звук — треск при отпускании давал обрывки
     // звука («искажённый» звук после отпускания)
     long soundReleasedAt = long.MinValue / 2;
+    // [ДОБАВЛЕНО 08.12.2026, десятая правка] кнопка «🔊 Звук поезда» показывает, нажата ли кнопка звука (на пульте — как её
+    // шлёт плата, или мышью) и звучит ли звук: нажата — оранжевая, «кнопка нажата · звучит / тишина»
+    Button bSound;
+    bool soundMouse, soundPult;
+    string soundShown;
     const int SoundChatterMs = 200;
     // [ДОБАВЛЕНО 03.12.2026, третья правка] скорость с ручки POT2 (0 — пульта нет или данных ещё не было)
     int potKmh, potSent = -1;
@@ -572,11 +578,12 @@ public class DriverPanel : FlowLayoutPanel
                                "Направление — кнопками «Вперёд / Назад» в окне. Команды идут выбранному в списке локомотиву");
         gPult.Controls.Add(Row(cbPort, bPult));
         // [ДОБАВЛЕНО 07.12.2026] проверить звук поезда без пульта
-        var bSound = new Button { Text = "🔊 Звук поезда", AutoSize = true, Margin = new Padding(2) };
+        bSound = new Button { Text = "🔊 Звук поезда", AutoSize = true, Margin = new Padding(2) };
         // [ИЗМЕНЕНО 07.12.2026, вторая правка] звук — пока кнопку держат мышью (было: щелчок — до конца файла)
-        bSound.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) SoundStart(); };
-        bSound.MouseUp += (_, _) => SoundStop();
-        bSound.MouseLeave += (_, _) => { if (Control.MouseButtons == MouseButtons.None) SoundStop(); };
+        bSound.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) { soundMouse = true; SoundStart(); } };
+        bSound.MouseUp += (_, _) => { soundMouse = false; SoundStop(); };
+        bSound.MouseLeave += (_, _) => { if (Control.MouseButtons == MouseButtons.None) { soundMouse = false; SoundStop(); } };
+        ShowSound();
         tips.SetToolTip(bSound, "Звук поезда, пока кнопка нажата (на пульте — кнопка BTN3). Файл — «sound=» в «пульт.txt»");
         gPult.Controls.Add(bSound);
         gPult.Controls.Add(lblPult);
@@ -689,6 +696,7 @@ public class DriverPanel : FlowLayoutPanel
         potRawSet = -1;
         slider.Actual = -1;
         encHave = false;   // [ДОБАВЛЕНО 07.12.2026]
+        soundPult = false;   // [ДОБАВЛЕНО 08.12.2026, десятая правка]
         SoundStop();       // [ИЗМЕНЕНО 07.12.2026, вторая правка] держали кнопку звука — отпустилась вместе с пультом
         ShowRev();
         bPult.Text = L.T("Подключить");
@@ -705,6 +713,7 @@ public class DriverPanel : FlowLayoutPanel
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
         {
             bool sound = btnAction[i] == "sound";
+            if (sound) soundPult = d.Buttons[i];   // [ДОБАВЛЕНО 08.12.2026, десятая правка] для кнопки-индикатора
             if (d.Buttons[i] && !prevBtn[i])
             {
                 if (!(sound && Environment.TickCount64 - soundReleasedAt < SoundChatterMs)) PultButton(btnAction[i]);   // [ИЗМЕНЕНО 08.12.2026, девятая правка] треск — не нажатие
@@ -814,9 +823,24 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 08.12.2026, девятая правка] всегда с начала; треск кнопки отсекается в OnPult (soundReleasedAt). Было (восьмая
         // правка): нажатие меньше 0,15 с после «стоп» продолжало звук — от треска после отпускания звучали обрывки
         if (TrainSound.Start(soundPath) is { } why) Msg(why, false);
+        ShowSound();
     }
 
-    void SoundStop() => TrainSound.Stop();
+    void SoundStop() { TrainSound.Stop(); ShowSound(); }
+
+    /// <summary>[ДОБАВЛЕНО 08.12.2026, десятая правка] Кнопка «🔊 Звук поезда» — индикатор: нажата ли кнопка звука и звучит ли звук
+    /// (раз в 0,1 с из TickSpeed и сразу при нажатии / отпускании).</summary>
+    void ShowSound()
+    {
+        if (bSound == null) return;
+        bool down = soundMouse || soundPult, playing = TrainSound.Mode() == "playing";
+        string text = L.T("🔊 Звук поезда") + "\n" + L.T(down ? "кнопка нажата" : "кнопка не нажата") + " · " + L.T(playing ? "звучит" : "тишина");
+        if (text == soundShown) return;
+        soundShown = text;
+        bSound.Text = text;
+        if (down) { bSound.UseVisualStyleBackColor = false; bSound.BackColor = FrameRev; }
+        else { bSound.BackColor = SystemColors.Control; bSound.UseVisualStyleBackColor = true; }
+    }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;

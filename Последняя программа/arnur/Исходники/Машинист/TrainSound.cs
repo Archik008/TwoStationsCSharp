@@ -16,6 +16,8 @@ namespace DriverApp;
 //  ВРЕМЯ и играет тишину; нажали — тот же поток сразу переключается на звук с начала, отпустили — на тишину.
 //  Звук заранее пересчитан под частоту и число каналов устройства (без пересчёта на ходу). Края — плавные 3 мс
 //  (без щелчка).
+//  [ИЗМЕНЕНО 08.12.2026, десятая правка] БЕЗ ПОВТОРА: нажали — звук один раз с начала, держат дольше файла — тишина,
+//  отпустили — тишина. Было: держат дольше файла — громкая часть повторялась по кругу («звук идёт циклично»).
 // =====================================================================
 
 public static class TrainSound
@@ -77,7 +79,7 @@ public static class TrainSound
         }
     }
 
-    /// <summary>Нажали: звук сразу с начала и по кругу, пока не Stop. null — играет, иначе — почему нет.</summary>
+    /// <summary>Нажали: звук сразу с начала, один раз (до конца файла или до Stop). null — играет, иначе — почему нет.</summary>
     /// <param name="restart">[ИЗМЕНЕНО 08.12.2026, восьмая правка] false — продолжить с того же места (повторное нажатие сразу после отпускания)</param>
     public static string Start(string path, bool restart = true)
     {
@@ -99,10 +101,10 @@ public static class TrainSound
         loadedKey = null;
     }
 
-    /// <summary>"playing" — звучит, "stopped" — готов, "" — не загружен. Для проверки.</summary>
+    /// <summary>"playing" — звучит, "stopped" — тишина (отпустили или файл кончился), "" — не загружен.</summary>
     public static string Mode() => source == null ? "" : source.On ? "playing" : "stopped";
 
-    /// <summary>Источник для выхода: тишина, а после Start — петля с начала (поток звука сам переключается).</summary>
+    /// <summary>Источник для выхода: тишина, а после Start — звук с начала один раз (поток звука сам переключается).</summary>
     sealed class LoopSource(float[] data, int rate, int channels) : ISampleProvider
     {
         public WaveFormat WaveFormat { get; } = WaveFormat.CreateIeeeFloatWaveFormat(rate, channels);
@@ -127,7 +129,12 @@ public static class TrainSound
                 {
                     buffer[offset + i + c] = gain > 0 ? data[pos + c] * gain : 0;
                 }
-                if (gain > 0) { pos += ch; if (pos >= data.Length) pos = 0; }
+                if (gain > 0)
+                {
+                    pos += ch;
+                    // [ИЗМЕНЕНО 08.12.2026, десятая правка] файл кончился — тишина (было: pos = 0, снова по кругу)
+                    if (pos >= data.Length) { on = false; gain = 0; pos = 0; }
+                }
             }
             return count;
         }
@@ -167,7 +174,8 @@ public static class TrainSound
         }
     }
 
-    /// <summary>Раскодировать, найти громкую часть, сделать петлю (float, частота и каналы файла).</summary>
+    /// <summary>Раскодировать, найти громкую часть (float, частота и каналы файла). [ИЗМЕНЕНО 08.12.2026, десятая правка]
+    /// без петли: громкая часть как есть, конец гаснет за 20 мс (было: стык петли — плавный переход 50 мс).</summary>
     static (float[] loop, int rate, int ch) BuildLoop(string path)
     {
         float[] s;
@@ -209,19 +217,15 @@ public static class TrainSound
         LoopStart = start / (double)rate;
         LoopEnd = end / (double)rate;
 
-        // повтор по кругу: стык — плавный переход x (хвост гаснет, начало нарастает); петля начинается с x
-        int len = end - start, x = Math.Min(rate / 20, len / 4);
-        var loop = new float[(len - x) * ch];
-        for (int k = 0; k < len - x; k++)
-            for (int c = 0; c < ch; c++)
-                loop[k * ch + c] = s[(start + x + k) * ch + c];
-        for (int i = 0; i < x; i++)
+        int len = end - start, x = Math.Min(rate / 50, len / 4);
+        var clip = new float[len * ch];
+        Array.Copy(s, start * ch, clip, 0, len * ch);
+        for (int i = 0; i < x; i++)   // конец гаснет — без щелчка
         {
-            float a = i / (float)x;
-            int k = len - 2 * x + i;   // хвост петли
-            for (int c = 0; c < ch; c++)
-                loop[k * ch + c] = s[(start + len - x + i) * ch + c] * (1 - a) + s[(start + i) * ch + c] * a;
+            float a = (x - i) / (float)x;
+            int k = len - x + i;
+            for (int c = 0; c < ch; c++) clip[k * ch + c] *= a;
         }
-        return (loop, rate, ch);
+        return (clip, rate, ch);
     }
 }
