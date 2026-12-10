@@ -227,6 +227,10 @@ public class TrainSim
     public event Action<VirtualTrain, TrackSection, TrackStep> Exited;
     /// <summary>[ДОБАВЛЕНО 20.10.2026, этап 3] Поезд проехал светофор с запрещающим показанием (отказ тормозов).</summary>
     public event Action<VirtualTrain, RailSignal> PassedAtDanger;
+    /// <summary>[ДОБАВЛЕНО 10.12.2026] Машинист в ручном режиме проехал светофор, у которого поезд по сигналам встал бы (запрещающий;
+    /// маневровому — не лунно-белый): программа его не держит — решает человек, а нарушение записывается (Core/Driver.cs).
+    /// Аргументы: состав, светофор, почему встал бы.</summary>
+    public event Action<VirtualTrain, RailSignal, string> DriverPassedAtDanger;
     /// <summary>[ДОБАВЛЕНО 22.10.2026, этап 5] Почему поезд должен стоять (стоянка по расписанию, Core/Schedule.cs), null — может ехать.</summary>
     public Func<VirtualTrain, string> Hold;
 
@@ -436,8 +440,11 @@ public class TrainSim
                     Wait(t, $"стоит на {t.Head?.Label}: скорость 0 км/ч");
                     continue;
                 }
-                t.Timer += dt;
-                if (t.Timer + 1e-6 < ManualStep(t)) continue;   // [ИЗМЕНЕНО 03.12.2026] скорость — ползунком машиниста
+                // [ИЗМЕНЕНО 10.12.2026] Timer — пройденная часть секции (в секундах хода при 40 км/ч), а не время: скорость меняется на ходу
+                // (инерция пульта с рычагами в «Машинисте»), секция проходится по пройденному пути. Было: t.Timer += dt и порог ManualStep(t) —
+                // после торможения порог рос, и почти пройденная секция будто начиналась заново
+                t.Timer += dt * DriverStepSeconds / ManualStep(t);
+                if (t.Timer + 1e-6 < DriverStepSeconds) continue;   // [ИЗМЕНЕНО 03.12.2026] скорость — ползунком машиниста
                 t.Timer = 0;
                 var before = t.Head;
                 Advance(t);
@@ -549,8 +556,14 @@ public class TrainSim
             return;
         }
 
+        // [ДОБАВЛЕНО 10.12.2026] машинист проезжает запрещающий сам — запомнить; записать, когда шаг состоится (ниже: уход или въезд на участок)
+        // погашенный (направление перегона другое, нет связи) и маневровый для поездного — не в счёт
+        string danger = step.Signal != null && step.Signal.Dir == t.Dir && IsManual(t) && step.Signal.Kind != SignalKind.Neighbor &&
+                        step.Signal.Aspect != Aspect.Dark && !(!t.Shunting && step.Signal.IsShuntOnly) ? SignalStop(t, step) : null;
+
         if (step.Exit)
         {
+            if (danger != null) DriverPassedAtDanger?.Invoke(t, step.Signal, danger);   // [ДОБАВЛЕНО 10.12.2026]
             t.Leaving = true;
             t.Waiting = "";
             il.Say($"Поезд №{t.Number} проследовал {step.Signal?.Label ?? ""} и уходит на {step.ExitName}", LogKind.Train);
@@ -599,6 +612,7 @@ public class TrainSim
         // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор: проехал поездной светофор — красный, если он был запрещающим
         if (step.Signal != null && step.Signal.Dir == t.Dir && !step.Signal.IsShuntOnly)
             t.AlsRed = !t.Shunting && Driver.AlsCode(step.Signal.Aspect) == "ry";
+        if (danger != null) DriverPassedAtDanger?.Invoke(t, step.Signal, danger);   // [ДОБАВЛЕНО 10.12.2026] нарушение машиниста
         t.Waiting = "";
         t.ManualWhy = "";   // [ДОБАВЛЕНО 03.12.2026]
         t.Dir = step.Dir;

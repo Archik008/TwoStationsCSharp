@@ -49,9 +49,28 @@ public static class Driver
         sim = trains;
         sim.ManualLocos = StationApp.Ui.UiSettings.ManualDrive;
         DispatchLink.EventReceived += OnEvent;
+        sim.DriverPassedAtDanger += OnPassedAtDanger;   // [ДОБАВЛЕНО 10.12.2026]
     }
 
     public static bool Manual => sim?.ManualLocos == true;
+
+    // [ДОБАВЛЕНО 10.12.2026] Нарушения машиниста. Станция не держит локомотив машиниста у светофоров — ехать или встать, решает
+    // человек; проезд запрещающего записывается: журнал станции (красным), журнал занятия (Training.Note — его видит
+    // преподаватель) и список Violations — для будущих заданий ученика (оценка, разбор).
+    public record Violation(DateTime At, int Train, string DriverId, string Signal, string Aspect, string Section, string Text);
+    public static readonly List<Violation> Violations = new();
+    public static event Action<Violation> Violated;
+
+    static void OnPassedAtDanger(VirtualTrain t, RailSignal s, string why)
+    {
+        string text = $"Машинист: №{t.Number} проследовал светофор {s.Label} с запрещающим показанием ({AspectInfo.Short(s.Aspect)})" +
+                      (t.Shunting ? " — маневровому нужен лунно-белый" : "") + " — нарушение";
+        var v = new Violation(DateTime.Now, t.Number, t.Driver, s.Label, AspectInfo.Short(s.Aspect), t.Head?.Label ?? "", text);
+        if (Violations.Count < 1000) Violations.Add(v);
+        il.Say(text, LogKind.Refuse);
+        Training.Note(text);
+        Violated?.Invoke(v);
+    }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Где участок на чертеже: схема (название — как в s_info) и X его середины (единицы чертежа);
     /// null — не нарисован. Задаёт интерфейс станции (Ui/TrainingUi.cs).</summary>

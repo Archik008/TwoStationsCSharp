@@ -49,6 +49,15 @@ public class SpeedSlider : Control
         set { if (value == actual) return; actual = value; Invalidate(); }
     }
 
+    /// <summary>[ДОБАВЛЕНО 10.12.2026] Пульт с рычагами (инерция): ручка ползунка — к какой скорости тянет позиция контроллера
+    /// (подпись «цель»), Actual — скорость сейчас, закрашено до неё (и выше ручки — при торможении). false — как раньше («предел»).</summary>
+    public bool TargetMode
+    {
+        get => targetMode;
+        set { if (value == targetMode) return; targetMode = value; Invalidate(); }
+    }
+    bool targetMode;
+
     /// <summary>Скорость выбрана (ползунок отпустили, колесо, клавиши).</summary>
     public event Action<int> Changed;
 
@@ -158,7 +167,7 @@ public class SpeedSlider : Control
         using (var bg = new SolidBrush(Color.FromArgb(200, 205, 212)))
         using (var path = Pill(tr)) g.FillPath(bg, path);
         float x = XOf(value);
-        float xf = actual >= 0 ? XOf(Math.Min(actual, value)) : x;   // [ДОБАВЛЕНО 03.12.2026, третья правка] закрашено — до скорости с ручки
+        float xf = actual >= 0 ? XOf(targetMode ? Math.Min(actual, Max) : Math.Min(actual, value)) : x;   // [ДОБАВЛЕНО 03.12.2026, третья правка] закрашено — до скорости с ручки; [ДОБАВЛЕНО 10.12.2026] цель — до скорости сейчас
         using (var fill = new SolidBrush(accent))
         using (var path = Pill(new RectangleF(tr.Left, tr.Top, Math.Max(tr.Height, xf - tr.Left), tr.Height))) g.FillPath(fill, path);
 
@@ -187,7 +196,7 @@ public class SpeedSlider : Control
             using (var lab = new Font("Segoe UI", Math.Max(6f, h * 0.17f), FontStyle.Bold, GraphicsUnit.Pixel))
             using (var lb = new SolidBrush(Color.FromArgb(40, 110, 190)))
             {
-                var s = StationApp.Core.L.T("предел");
+                var s = StationApp.Core.L.T(targetMode ? "цель" : "предел");   // [ДОБАВЛЕНО 10.12.2026]
                 var sz = g.MeasureString(s, lab);
                 g.DrawString(s, lab, lb, Math.Clamp(x - sz.Width / 2, tr.Left - kr, Width - sz.Width), -h * 0.03f);
             }

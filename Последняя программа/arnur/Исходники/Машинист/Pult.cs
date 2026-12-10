@@ -20,6 +20,9 @@ namespace DriverApp;
 //  Было: POT1 делилась на 5 диапазонов (назад, —, стоп, —, вперёд) и задавала направление (Zone остался — не используется).
 //  POT2 — скорость (DriverPanel: не выше предела-ползунка). [ИЗМЕНЕНО 03.12.2026, восьмая правка] в строке нет POT2 — Pot2 = −1 (было 0: «скорость 0»).
 //  Кнопки B1…B5 — действия машиниста (что на какой кнопке — файл «пульт.txt», см. DriverPanel).
+//  [ДОБАВЛЕНО 10.12.2026] Пульт с РЫЧАГАМИ-потенциометрами (скетч DriverPultPot v12): позиции считает плата —
+//    REV: 1 | POS: 2 | ADC_REV: 221 | ADC_SPD: 381 | GAP: - | Buttons: B1[10]=0 B2[11]=0 B3[A2]=0 B4[12]=0 B5[13]=0
+//  (Data.Lever; инерция — DriverPanel.TickLever).
 //  Порт читается в отдельном потоке; строки приходят в окно событием Reading (в потоке окна).
 // =====================================================================
 
@@ -32,8 +35,17 @@ public sealed class Pult : IDisposable
     /// <summary>Pot1, Pot2 — потенциометры (−1 — нет). [ДОБАВЛЕНО 07.12.2026] Enc — плата с энкодерами: Rev, Spd — их щелчки.</summary>
     /// [ИЗМЕНЕНО 08.12.2026, вторая правка] SpdMax — сколько позиций у рычага «Скорость» (скетч v5, «SPD_MAX: 5»); 0 — не сказано.
     /// [ИЗМЕНЕНО 08.12.2026, девятая правка] SpdMin — упор рычага «Скорость» в минус (скетч v11, «SPD_MIN: -3»; скетчи v9, v10 его не шлют — −3).
-    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0, int SpdMax = 0, int SpdMin = DefaultSpdMin);
+    /// [ДОБАВЛЕНО 10.12.2026] Lever — пульт с потенциометрами-рычагами (скетч DriverPultPot v12): позиции считает плата — LRev (реверс −1 / 0 / 1),
+    /// LPos (контроллер: −2 — 2 ТП, −1 — 1 ТП, 0 — нейтраль, 1…3 — ходовые), ARev, ASpd — показания АЦП, Gap — рычаг между диапазонами.
+    public record Data(int Pot1, int Pot2, bool[] Buttons, bool Enc = false, long Rev = 0, long Spd = 0, int SpdMax = 0, int SpdMin = DefaultSpdMin,
+                       bool Lever = false, int LRev = 0, int LPos = 0, int ARev = -1, int ASpd = -1, string Gap = "");
     public const int DefaultSpdMin = -3;
+    // [ДОБАВЛЕНО 10.12.2026] скетч DriverPultPot: «REV: 1 | POS: 2 | ADC_REV: 221 | ADC_SPD: 381 | GAP: - | Buttons: …» (REV — не ENC_REV)
+    static readonly Regex rxLRev = new(@"(?<![A-Z_])REV\s*:\s*(-?\d+)", RegexOptions.Compiled);
+    static readonly Regex rxLPos = new(@"(?<![A-Z_])POS\s*:\s*(-?\d+)", RegexOptions.Compiled);
+    static readonly Regex rxARev = new(@"ADC_REV\s*:\s*(\d+)", RegexOptions.Compiled);
+    static readonly Regex rxASpd = new(@"ADC_SPD\s*:\s*(\d+)", RegexOptions.Compiled);
+    static readonly Regex rxGap = new(@"GAP\s*:\s*([A-Z+\-]+)", RegexOptions.Compiled);
 
     static readonly Regex rxPot1 = new(@"POT1\s*\(A0\)\s*:\s*(\d+)", RegexOptions.Compiled);
     static readonly Regex rxPot2 = new(@"POT2\s*\(A1\)\s*:\s*(\d+)", RegexOptions.Compiled);
@@ -74,13 +86,25 @@ public sealed class Pult : IDisposable
         var m1 = rxPot1.Match(line);
         var mr = rxRev.Match(line);
         var ms = rxSpd.Match(line);
-        if (!m1.Success && !(mr.Success && ms.Success)) return null;
+        var lr = rxLRev.Match(line);   // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами-потенциометрами
+        var lp = rxLPos.Match(line);
+        if (!m1.Success && !(mr.Success && ms.Success) && !(lr.Success && lp.Success)) return null;
         var m2 = rxPot2.Match(line);
         var btn = new bool[5];
         foreach (Match b in rxBtn.Matches(line))
         {
             int i = int.Parse(b.Groups[1].Value) - 1;
             if (i >= 0 && i < btn.Length) btn[i] = b.Groups[2].Value == "1";
+        }
+        if (lr.Success && lp.Success && !m1.Success && !mr.Success)   // [ДОБАВЛЕНО 10.12.2026]
+        {
+            var ar = rxARev.Match(line);
+            var asp = rxASpd.Match(line);
+            var g = rxGap.Match(line);
+            return new Data(-1, -1, btn, Lever: true,
+                            LRev: Math.Clamp(int.Parse(lr.Groups[1].Value), -1, 1), LPos: Math.Clamp(int.Parse(lp.Groups[1].Value), -2, 3),
+                            ARev: ar.Success ? int.Parse(ar.Groups[1].Value) : -1, ASpd: asp.Success ? int.Parse(asp.Groups[1].Value) : -1,
+                            Gap: g.Success && g.Groups[1].Value != "-" ? g.Groups[1].Value : "");
         }
         // [ДОБАВЛЕНО 07.12.2026] плата с энкодерами
         var mx = rxSpdMax.Match(line);   // [ИЗМЕНЕНО 08.12.2026, вторая правка]

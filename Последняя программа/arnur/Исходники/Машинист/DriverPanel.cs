@@ -154,6 +154,7 @@ public class DriverPanel : FlowLayoutPanel
         slider.Changed += v =>
         {
             if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
+            if (LeverOn) { Msg("С пультом скорость задаёт контроллер (рычаг)", false); return; }   // [ДОБАВЛЕНО 10.12.2026] ползунок вернёт TickLever
             // [ИЗМЕНЕНО 03.12.2026, девятая правка] и с пультом — как без него (было: с пультом ползунок — предел для POT2)
             sentKmh = v;
             sentAt = Environment.TickCount64;
@@ -294,6 +295,15 @@ public class DriverPanel : FlowLayoutPanel
         }
         float dt = speedTimer.Interval / 1000f;
         speed = target > speed ? Math.Min(target, speed + 8 * dt) : Math.Max(target, speed - 15 * dt);
+        long tickNow = Environment.TickCount64;
+        double realDt = leverTickAt > 0 ? Math.Clamp((tickNow - leverTickAt) / 1000.0, 0, 0.5) : dt;   // таймер окна может запаздывать — по часам
+        leverTickAt = tickNow;
+        if (LeverOn)   // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами: спидометр — скорость по инерции
+        {
+            TickLever(l, realDt);
+            speed = (float)vKmh;
+            if (vDir != 0) moveDir = vDir > 0 ? "вперёд ▶" : "◀ назад";
+        }
         string text = l == null ? "" : speed > 0.5f ? $"№{l.N} · {L.T(moveDir)}" : L.F("№{0} · стоит", l.N);
         gauge.SetSpeed(speed, text);
     }
@@ -329,6 +339,16 @@ public class DriverPanel : FlowLayoutPanel
     void Send(string kind, params (string k, object v)[] args)
     {
         if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
+        // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами: ход задают реверс и контроллер (TickLever); «Стоп» окна — встать сразу
+        if (LeverOn && kind == "d_move" && !leverSending && args.FirstOrDefault(a => a.k == "dir").v is string wd)
+        {
+            if (wd != "stop") { Msg("С пультом — реверсом и контроллером", false); return; }
+            // [ИЗМЕНЕНО 10.12.2026, четвёртая правка] «Стоп» — как нейтраль: тяга снята, локомотив встаёт выбегом (TickLever), не сразу.
+            // Тяга вернётся, когда контроллер побывает в 0. Быстрее встать — 1 ТП / 2 ТП. Было: скорость 0 сразу и «стоп» станции
+            leverArmed = false;
+            Msg(vDir != 0 ? "Стоп: тяга снята — выбег до остановки (быстрее — 1 ТП или 2 ТП)" : "Стоп: тяга снята", true);
+            return;
+        }
         var d = new Dictionary<string, object> { ["kind"] = kind, ["train"] = l.N, ["tag"] = "d" + (++seq) };
         foreach (var (k, v) in args) d.TryAdd(k, v);   // [ИЗМЕНЕНО 02.12.2026] было d[k] = v — («kind», «freight») затирал команду d_add
         DispatchLink.SendEvent(l.Station, d);
@@ -440,9 +460,9 @@ public class DriverPanel : FlowLayoutPanel
         // выбранное — 1,5 с не трогаем, пока станция не ответила); пока тянут — не трогаем
         slider.Enabled = l != null && (l.Driver.Length == 0 || l.Driver == Net.Me);
         // [ИЗМЕНЕНО 03.12.2026, третья правка] с пультом ползунок — предел машиниста: со станции не подставляем
-        if (l != null && !PotOn && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)
+        if (l != null && !PotOn && !LeverOn && !slider.Dragging && Environment.TickCount64 - sentAt > 1500)   // [ДОБАВЛЕНО 10.12.2026] с рычагами — TickLever
             slider.Value = l.Kmh != 0 ? LocoKmh(l) : l.Consist.Count > 0 ? 25 : 40;
-        slider.Actual = -1;   // [ИЗМЕНЕНО 03.12.2026, девятая правка] предела больше нет — ползунок и есть скорость
+        if (!LeverOn) { slider.Actual = -1; slider.TargetMode = false; }   // [ИЗМЕНЕНО 03.12.2026, девятая правка] предела больше нет — ползунок и есть скорость
         SendPotSpeed();
         lblNo.Text = l == null ? "" : $"№{l.N}" + (l.IsLoco ? "" : L.T(" · поезд"));
         lblNo.Visible = l != null;
@@ -624,6 +644,18 @@ public class DriverPanel : FlowLayoutPanel
                 else if (k == "sound_from")
                     TrainSound.From = double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float,
                                                       System.Globalization.CultureInfo.InvariantCulture, out var sf) && sf >= 0 ? sf : -1;
+                // [ДОБАВЛЕНО 10.12.2026] инерция пульта с рычагами, км/ч в секунду; доли предела на ходовых позициях, %
+                else if (k is "accel" or "coast" or "brake1" or "brake2" &&
+                         double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var rate) && rate > 0)
+                {
+                    rate = Math.Clamp(rate, 0.05, 100);
+                    if (k == "accel") accel = rate; else if (k == "coast") coast = rate; else if (k == "brake1") brake1 = rate; else brake2 = rate;
+                }
+                else if (k == "pos_percent")
+                {
+                    var p = v.Split(',', ';', ' ').Select(x => int.TryParse(x.Trim(), out var n) ? n : -1).Where(n => n > 0).ToArray();
+                    if (p.Length == 3) posPct = p.Select(n => Math.Clamp(n, 1, 100)).ToArray();
+                }
                 else if (layoutOk && k.Length == 2 && k[0] == 'b' && k[1] is >= '1' and <= '5' && Actions.ContainsKey(v)) btnAction[k[1] - '1'] = v;
             }
         }
@@ -648,6 +680,14 @@ public class DriverPanel : FlowLayoutPanel
                 "sound_from=" + (TrainSound.From >= 0 ? TrainSound.From.ToString(System.Globalization.CultureInfo.InvariantCulture) : "auto"),
                 "# [ДОБАВЛЕНО 07.12.2026] раскладка кнопок (2 — пульт с энкодерами: BTN1 B1, BTN2 B2, BTN3 B3); не менять",
                 "layout=" + PultLayout,
+                "# [ДОБАВЛЕНО 10.12.2026] пульт с рычагами (скетч DriverPultPot): инерция, км/ч в секунду — разгон, выбег (нейтраль), торможение 1 ТП и 2 ТП",
+                "accel=" + Num(accel),
+                "coast=" + Num(coast),
+                "brake1=" + Num(brake1),
+                "brake2=" + Num(brake2),
+                "# 1-я, 2-я, 3-я ходовые позиции — до скольких процентов предельной скорости локомотива разгоняют",
+                "pos_percent=" + string.Join(",", posPct),
+                "# кнопки пульта с рычагами: B1, B2 — тумблер 1 (одно / другое положение), B3 — кнопка «Сигнал», B4, B5 — тумблер 2",
             };
             for (int i = 0; i < btnAction.Length; i++) lines.Add($"b{i + 1}={btnAction[i]}");
             File.WriteAllLines(PultFile, lines);
@@ -655,9 +695,13 @@ public class DriverPanel : FlowLayoutPanel
         catch { }
     }
 
+    static string Num(double x) => x.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
     // [ИЗМЕНЕНО 03.12.2026, девятая правка] было «Ручка: 1-й диапазон — назад, 3-й — стоп, 5-й — вперёд (2-й и 4-й — без изменений).»
     // [ДОБАВЛЕНО 07.12.2026] и для пульта с энкодерами; кнопки — только назначенные (было: все пять)
-    void ShowKeys() => lblKeys.Text = L.T("Энкодер «Реверс» — назад / 0 / вперёд, энкодер «Скорость» — ±5 км/ч за щелчок (ползунок повторяет). Пульт с ручками: ручка — скорость.") + "\n" +
+    // [ДОБАВЛЕНО 10.12.2026] + пульт с рычагами (реверс, контроллер, инерция)
+    void ShowKeys() => lblKeys.Text = L.T("Пульт с рычагами: реверс — назад / 0 / вперёд; контроллер — 1…3-я позиции (разгон), 0 (выбег), 1 ТП и 2 ТП (торможение).") + "\n" +
+        L.T("Энкодер «Реверс» — назад / 0 / вперёд, энкодер «Скорость» — ±5 км/ч за щелчок (ползунок повторяет). Пульт с ручками: ручка — скорость.") + "\n" +
         string.Join("  ", btnAction.Select((a, i) => a == "none" ? null : $"B{i + 1}: {L.T(Actions[a])}").Where(s => s != null));
 
     void PultOn(string name)
@@ -696,6 +740,13 @@ public class DriverPanel : FlowLayoutPanel
         potRawSet = -1;
         slider.Actual = -1;
         encHave = false;   // [ДОБАВЛЕНО 07.12.2026]
+        // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами пропал на ходу — встать (иначе локомотив едет дальше без машиниста)
+        if (leverHave && vDir != 0) { leverSending = true; Send("d_move", ("dir", "stop")); leverSending = false; }
+        leverHave = false;
+        vKmh = 0;
+        vDir = 0;
+        leverN = -1;
+        slider.TargetMode = false;
         soundPult = false;   // [ДОБАВЛЕНО 08.12.2026, десятая правка]
         SoundStop();       // [ИЗМЕНЕНО 07.12.2026, вторая правка] держали кнопку звука — отпустилась вместе с пультом
         ShowRev();
@@ -709,7 +760,9 @@ public class DriverPanel : FlowLayoutPanel
 
     void OnPult(Pult.Data d)
     {
-        d = d with { Buttons = Pressed(d.Buttons) };   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] нажата — не как в покое
+        // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами (DriverPultPot) шлёт кнопки как есть (1 — нажата, тумблер в этом положении): покой не учим —
+        // тумблер, стоявший не в середине при подключении, иначе считался бы «наоборот»
+        d = d with { Buttons = d.Lever ? d.Buttons : Pressed(d.Buttons) };   // [ИЗМЕНЕНО 07.12.2026, четвёртая правка] нажата — не как в покое
         for (int i = 0; i < d.Buttons.Length && i < btnAction.Length; i++)
         {
             bool sound = btnAction[i] == "sound";
@@ -725,6 +778,7 @@ public class DriverPanel : FlowLayoutPanel
             }
         }
         prevBtn = d.Buttons;
+        if (d.Lever) { OnLever(d); return; }    // [ДОБАВЛЕНО 10.12.2026] пульт с рычагами-потенциометрами, инерция
         if (d.Enc) { OnEncoders(d); return; }   // [ДОБАВЛЕНО 07.12.2026] пульт с энкодерами
         // [ИЗМЕНЕНО 03.12.2026, девятая правка] ручка — скорость: 0…1023 → 0…предел локомотива (шаг 5); ползунок повторяет её. Повернули (сдвиг ≥ 8) —
         // ползунок встаёт за ручкой и скорость уходит станции; подвинули ползунок мышью — действует, пока ручку не повернут
@@ -806,13 +860,154 @@ public class DriverPanel : FlowLayoutPanel
         return inv.Count == 0 ? "" : "\n" + L.F("{0}: в покое плата даёт 1 (кнопка к 5V или нормально-замкнутая) — учтено", string.Join(", ", inv));
     }
 
-    /// <summary>[ДОБАВЛЕНО 07.12.2026] Рамка вокруг кнопки хода — положение реверсора (только у пульта с энкодерами).</summary>
+    /// <summary>[ДОБАВЛЕНО 07.12.2026] Рамка вокруг кнопки хода — положение реверсора (у пульта с энкодерами; [ДОБАВЛЕНО 10.12.2026] и с рычагами).</summary>
     void ShowRev()
     {
         if (frBack == null) return;
-        frBack.BackColor = encHave && revPos < 0 ? FrameRev : Color.Transparent;
-        frStop.BackColor = encHave && revPos == 0 ? FrameRev : Color.Transparent;
-        frFwd.BackColor = encHave && revPos > 0 ? FrameRev : Color.Transparent;
+        bool on = encHave || LeverOn;
+        int rp = LeverOn ? lRev : revPos;
+        frBack.BackColor = on && rp < 0 ? FrameRev : Color.Transparent;
+        frStop.BackColor = on && rp == 0 ? FrameRev : Color.Transparent;
+        frFwd.BackColor = on && rp > 0 ? FrameRev : Color.Transparent;
+    }
+
+    // ---------------- пульт с рычагами и инерция  [ДОБАВЛЕНО 10.12.2026] ----------------
+    //  Скетч DriverPultPot (Инструменты\Пульт_машиниста\arduino\DriverPultPot) сам переводит показания потенциометров в позиции:
+    //  реверс REV −1 / 0 / 1, контроллер POS −2 (2 ТП), −1 (1 ТП), 0 (нейтраль), 1, 2, 3 (ходовые позиции).
+    //  Скорость считает программа, с инерцией (TickLever, раз в 0,1 с), и шлёт станции d_speed — станция двигает локомотив
+    //  по участкам с этой скоростью, как от ползунка:
+    //    ходовая позиция — разгон (accel км/ч в секунду, тяжелее с вагонами) до своей доли предела (pos_percent — 33, 67, 100 %);
+    //      скорость выше цели позиции — выбег вниз до цели;
+    //    нейтраль, реверс в 0 — выбег (coast км/ч в секунду);
+    //    1 ТП — торможение brake1, 2 ТП — brake2 (км/ч в секунду). Встали — станции «стоп».
+    //  Тронуться: реверс вперёд / назад и контроллер на ходовую позицию. Реверс переводится только на стоянке (на ходу против
+    //  хода — тяги нет). После подключения пульта и выбора локомотива контроллер надо поставить в 0 или ТП — чтобы локомотив
+    //  не сорвался с места, если рычаг стоял на ходовой. Цифры — в «пульт.txt» (accel, coast, brake1, brake2, pos_percent).
+    //  Кнопки окна: «Стоп» — встать сразу (экстренно); «Вперёд / Назад» с таким пультом — реверсом.
+
+    bool leverHave, leverArmed, leverSending;
+    string leverWhy = "";            // [ДОБАВЛЕНО 10.12.2026, вторая правка] почему пульт сейчас не ведёт (пусто — ведёт)
+    int lRev, lPos;                  // позиции рычагов с платы
+    double vKmh;                     // скорость по инерции, км/ч
+    int vDir;                        // куда едем: 1 — вперёд (по кабине), −1 — назад, 0 — стоим
+    int leverSent = -1, leverN = -1;
+    long leverSentAt, moveSentAt, leverTickAt;
+    double accel = 2, coast = 0.3, brake1 = 2.5, brake2 = 6;   // км/ч в секунду
+    int[] posPct = { 33, 67, 100 };
+
+    bool LeverOn => pult != null && leverHave;
+
+    static string PosName(int p) => p switch
+    {
+        -2 => L.T("2 ТП"), -1 => L.T("1 ТП"), 0 => L.T("0 (нейтраль)"), _ => L.F("{0}-я позиция", p),
+    };
+
+    void OnLever(Pult.Data d)
+    {
+        if (!leverHave) { leverHave = true; leverArmed = false; leverN = -1; }
+        (lRev, lPos) = (d.LRev, d.LPos);
+        if (lPos <= 0) leverArmed = true;
+        ShowRev();
+        ShowLeverSlider(Selected() is { } sl ? MaxOf(sl) : slider.Max);   // [ДОБАВЛЕНО 10.12.2026, третья правка] ползунок — за контроллером всегда
+        var pressed = d.Buttons.Select((b, i) => b ? "B" + (i + 1) : null).Where(s => s != null).ToList();
+        lblPult.Text = L.F("Реверс: {0} · контроллер: {1}", L.T(lRev > 0 ? "вперёд" : lRev < 0 ? "назад" : "0"), PosName(lPos)) + "\n" +
+                       L.F("АЦП: реверс {0}, контроллер {1}", d.ARev, d.ASpd) +
+                       (d.Gap.Length > 0 ? " · " + L.F("между позициями: {0}", d.Gap) : "") + "\n" +
+                       L.F("нажаты: {0}", pressed.Count > 0 ? string.Join(" ", pressed) : "—") +
+                       (leverArmed ? "" : "\n" + L.T("Поставьте контроллер в 0 — тогда можно ехать")) +
+                       (leverWhy.Length > 0 ? "\n" + L.T(leverWhy) : "");   // [ДОБАВЛЕНО 10.12.2026, вторая правка] почему не едет
+        lblPult.ForeColor = leverArmed && leverWhy.Length == 0 ? Color.DarkGreen : Color.DarkOrange;
+    }
+
+    /// <summary>Скорость по инерции (раз в 0,1 с из TickSpeed): позиции рычагов → разгон / выбег / торможение → станции d_speed и ход.</summary>
+    void TickLever(Loco l, double dt)
+    {
+        // [ИЗМЕНЕНО 10.12.2026, вторая правка] ведём выбранный и не чужой: свободный станция отдаёт этому машинисту по первой же команде
+        // (Core/Driver.cs, как с энкодерами — «Взять» нажимать не нужно). Было: только уже взятый — без «Взять» скорость не шла
+        string why = l == null ? "Выберите локомотив в списке"
+                   : l.Driver.Length > 0 && l.Driver != Net.Me ? "Его ведёт другой машинист."
+                   : data.TryGetValue(l.Station, out var sl) && !sl.Manual ? "Ручное управление выключено — его включает ДНЦ." : "";
+        leverWhy = why;
+        if (why.Length > 0) { vKmh = 0; vDir = 0; leverN = -1; return; }
+        long now = Environment.TickCount64;
+        if (l.N != leverN)   // выбрали другой (или взяли): скорость — как у станции; контроллер — снова через 0
+        {
+            leverN = l.N;
+            vKmh = l.Drive ? LocoKmh(l) : 0;
+            vDir = l.Drive && vKmh > 0 ? (l.Dir == l.Cab ? 1 : -1) : 0;
+            leverArmed = lPos <= 0;
+            leverSent = -1;
+        }
+        // станция остановила сама (упор, занятый участок, стрелка не по ходу) — стоим
+        if (vDir != 0 && !l.Drive && now - moveSentAt > 2000)
+        {
+            vKmh = 0;
+            vDir = 0;
+            leverArmed = lPos <= 0;   // контроллер — снова через 0, иначе локомотив раз за разом упирается в препятствие
+            if (l.Waiting.Length > 0) Msg(l.Waiting, false);
+        }
+        int max = MaxOf(l);
+        bool against = lRev != 0 && vDir != 0 && vDir != lRev;
+        bool traction = leverArmed && lPos > 0 && lRev != 0 && !against;
+        double target = traction ? max * posPct[Math.Clamp(lPos, 1, 3) - 1] / 100.0 : 0;
+        double heavy = 1 + 0.08 * l.Consist.Count;   // с вагонами разгон медленнее
+        double v = vKmh;
+        if (lPos == -2) v -= brake2 * dt;
+        else if (lPos == -1) v -= brake1 * dt;
+        else if (traction && v < target) v = Math.Min(target, v + accel / heavy * dt);
+        else if (traction) v = Math.Max(target, v - coast * dt);
+        else v -= coast * dt;
+        v = Math.Clamp(v, 0, max);
+        if (against && lPos > 0 && lblMsg.Text != L.T("Реверс переводится только на стоянке")) Msg("Реверс переводится только на стоянке", false);
+
+        if (vDir == 0 && v > 0)   // тронулись: сначала скорость, потом ход
+        {
+            vDir = lRev;
+            leverSent = Math.Max(1, (int)Math.Round(v));
+            leverSentAt = sentAt = now;
+            leverSending = true;
+            Send("d_speed", ("kmh", leverSent));
+            Send("d_move", ("dir", vDir > 0 ? "fwd" : "back"));
+            leverSending = false;
+            moveSentAt = now;
+        }
+        vKmh = v;
+        if (vDir != 0 && vKmh <= 0)   // встали
+        {
+            vDir = 0;
+            leverSending = true;
+            Send("d_move", ("dir", "stop"));
+            leverSending = false;
+            moveSentAt = now;
+            leverSent = -1;
+        }
+        else if (vDir != 0)
+        {
+            int k = Math.Max(1, (int)Math.Round(vKmh));
+            if (k != leverSent ? now - leverSentAt >= 300 : now - leverSentAt >= 1500 && LocoKmh(l) != Math.Max(5, k))
+            {
+                leverSent = k;
+                leverSentAt = sentAt = now;
+                Send("d_speed", ("kmh", k));
+            }
+        }
+        // ползунок: ручка — цель позиции, число и закраска — скорость сейчас
+        // [ИЗМЕНЕНО 10.12.2026, третья правка] ручка — по позиции контроллера всегда (было: цель тяги — при реверсе в 0, без «через 0» стояла на 0, будто ползунок не работает)
+        ShowLeverSlider(max);
+        // почему тяги нет — строкой пульта (OnLever)
+        if (leverWhy.Length == 0 && lPos > 0 && leverArmed && lRev == 0) leverWhy = "Реверс в нейтрали — тяги нет: переведите реверс вперёд или назад";
+    }
+
+    /// <summary>[ДОБАВЛЕНО 10.12.2026, третья правка] Позиция контроллера → к какой скорости тянет: 1…3-я — доля предела, нейтраль и ТП — 0.</summary>
+    int PosTarget(int max) => lPos > 0 ? (int)Math.Round(max * posPct[Math.Clamp(lPos, 1, 3) - 1] / 100.0) : 0;
+
+    /// <summary>[ДОБАВЛЕНО 10.12.2026, третья правка] Ползунок пульта с рычагами: ручка — позиция контроллера («цель»), число и закраска — скорость сейчас.
+    /// Обновляется при каждой строке пульта и раз в 0,1 с — с выбранным локомотивом и без, при любом реверсе.</summary>
+    void ShowLeverSlider(int max)
+    {
+        slider.TargetMode = true;
+        if (!slider.Dragging) slider.Value = PosTarget(max);
+        slider.Actual = (int)Math.Round(vKmh);
     }
 
     /// <summary>[ДОБАВЛЕНО 07.12.2026] Звук поезда (кнопка пульта «sound», «🔊 Звук поезда» в окне).
