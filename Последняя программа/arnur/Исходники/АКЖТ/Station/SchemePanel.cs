@@ -611,9 +611,8 @@ class RailSchemePanel : Panel
             var piece = G.Pieces.FirstOrDefault(p => p.SectionId == head.Id && (p.SwitchId == null || p.StraightBranch))
                         ?? G.Pieces.FirstOrDefault(p => p.SectionId == head.Id);
             if (piece == null) continue;           // поезд на другом экране
-            var a = piece.Pts[0];
-            var b = piece.Pts[^1];
-            var mid = new PointF((a.X + b.X) / 2, (a.Y + b.Y) / 2);
+            // [ИЗМЕНЕНО 11.12.2026] ярлык — там, где голова поезда на участке (TrainSim.Progress): едет от входа к выходу; было — посередине
+            var mid = AlongPiece(piece.Pts, t.Dir, ModelHost.Model.Trains.Progress(t));
             // [ИЗМЕНЕНО 20.10.2026] маневровый состав — с буквой «М» и другим цветом
             string txt = t.NoLoco ? $"ваг. {t.Consist.Count}{(t.Consist.Any(w => w.Shoe) ? " Б" : "")}"   // [ДОБАВЛЕНО 23.10.2026, этап 7] вагоны без локомотива
                                   : $"{(t.Shunting ? "М " : "")}№{t.Number} {(t.Dir == Dir.Right ? "→" : "←")}";
@@ -646,6 +645,30 @@ class RailSchemePanel : Panel
             g.FillRectangle(bb, r);
             g.DrawString(L.T(txt), fSmallBold, tb, r, center);
         }
+    }
+
+    /// <summary>[ДОБАВЛЕНО 11.12.2026] Точка на ломаной участка: f = 0 — у входа, 1 — у выхода по ходу dir (вправо — от левого
+    /// конца). Ярлык не выходит за участок: от 10 до 90 % длины.</summary>
+    static PointF AlongPiece(PointF[] pts, Dir dir, double f)
+    {
+        if (pts.Length == 0) return PointF.Empty;
+        var p = pts[0].X <= pts[^1].X == (dir == Dir.Right) ? pts : pts.Reverse().ToArray();
+        double total = 0;
+        for (int i = 0; i + 1 < p.Length; i++) total += Dist(p[i], p[i + 1]);
+        if (total <= 0) return p[0];
+        double want = total * (0.1 + 0.8 * Math.Clamp(f, 0, 1));
+        for (int i = 0; i + 1 < p.Length; i++)
+        {
+            double d = Dist(p[i], p[i + 1]);
+            if (want <= d || i + 2 == p.Length)
+            {
+                float k = d > 0 ? (float)Math.Min(1, want / d) : 0;
+                return new PointF(p[i].X + (p[i + 1].X - p[i].X) * k, p[i].Y + (p[i + 1].Y - p[i].Y) * k);
+            }
+            want -= d;
+        }
+        return p[^1];
+        static double Dist(PointF a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     }
 
     void DrawDirection(Graphics g, DirectionGeom d)

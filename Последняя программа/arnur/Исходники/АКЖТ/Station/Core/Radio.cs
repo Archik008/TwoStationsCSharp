@@ -170,6 +170,7 @@ public static class Radio
         }
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
         t.Timer = 0;
+        t.EndAt = null;   // [ДОБАВЛЕНО 11.12.2026] стоит на участке, не у его конца
         t.StopOrder = true;
         il.ComputeAspects();
         il.NotifyChanged();

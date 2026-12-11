@@ -45,6 +45,12 @@ public class VirtualTrain
     public string ModeText => Shunting ? "маневровый" : "поездной";
     public readonly List<TrackSection> Cells = new();   // [0] — голова
     public double Timer;
+    /// <summary>[ДОБАВЛЕНО 11.12.2026] Голова дошла до конца этого участка и дальше не проехала (светофор, стрелка, занято…):
+    /// стоит у его выходного конца. Сменилась голова — уже не так (AtEnd). Для положения поезда внутри участка (TrainSim.Progress).</summary>
+    public TrackSection EndAt;
+    public bool AtEnd => EndAt != null && EndAt == Head;
+    /// <summary>[ДОБАВЛЕНО 11.12.2026] Где ярлык был нарисован в прошлый раз (TrainSim.AnyMoved).</summary>
+    public (TrackSection, double) Shown;
     public bool Leaving;
     public string Waiting = "";                          // почему стоит
     public TrackSection Head => Cells.Count > 0 ? Cells[0] : null;
@@ -152,6 +158,31 @@ public class TrainSim
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — DriverStepSeconds).
     /// [ИЗМЕНЕНО 08.12.2026, десятая правка] было 40 км/ч — StepSeconds (2 с, как у поездов по сигналам)</summary>
     public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? DriverStepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : DriverStepSeconds;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+
+    // [ДОБАВЛЕНО 11.12.2026] Движение внутри участка. Timer — сколько участка пройдено: у локомотива машиниста — путь (в секундах хода
+    // при 40 км/ч, из DriverStepSeconds), у поезда по сигналам — время (из StepSeconds). Остановился посреди участка — Timer
+    // сохраняется (было — сбрасывался в 0, и поезд «возвращался» к началу участка). Не проехал дальше — стоит у конца участка (EndAt).
+    // Положение рисует схема станции (Ui/SchemePanel.cs) — его же видят ДНЦ и «Машинист»: они показывают кадры схемы станции.
+    /// <summary>Сколько Timer на весь участок у этого поезда.</summary>
+    public double StepLen(VirtualTrain t) => IsManual(t) ? DriverStepSeconds : StepSeconds * (SpeedFactor?.Invoke(t) ?? 1);
+    /// <summary>Где голова поезда на своём участке: 0 — въехала, 1 — у выходного конца (по направлению движения).</summary>
+    public double Progress(VirtualTrain t)
+    {
+        if (t.Leaving || t.AtEnd) return 1;
+        double len = StepLen(t);
+        return len > 0 ? Math.Clamp(t.Timer / len, 0, 1) : 0;
+    }
+    /// <summary>Поезда сдвинулись с прошлого вызова (ярлыки на схеме двигаются — перерисовать). Помнит положение в VirtualTrain.Shown.</summary>
+    public bool AnyMoved()
+    {
+        bool moved = false;
+        foreach (var t in Trains)
+        {
+            var now = (t.Head, Math.Round(Progress(t), 3));
+            if (now != t.Shown) { t.Shown = now; moved = true; }
+        }
+        return moved;
+    }
 
     // [ДОБАВЛЕНО 08.12.2026, десятая правка] Секунд на секцию (участок) у локомотива машиниста при 40 км/ч — из файла
     // «движение_машиниста.txt» рядом с программой (нет файла — создаётся со значением по умолчанию 30). 80 км/ч — вдвое
@@ -354,11 +385,15 @@ public class TrainSim
             il.Say($"Поезд №{t.Number} уже уходит со схемы — сменить направление нельзя", LogKind.Refuse);
             return false;
         }
+        bool wasEnd = t.AtEnd;   // [ДОБАВЛЕНО 11.12.2026] до смены головы
         t.Cells.Reverse();
         t.Dir = t.Dir == Dir.Right ? Dir.Left : Dir.Right;
         if (t.Consist.Count > 0) t.WagonsAhead = !t.WagonsAhead;   // [ДОБАВЛЕНО 26.11.2026]
         t.AlsRed = false;   // [ДОБАВЛЕНО 03.12.2026] другая кабина — локомотивный светофор снова по светофору впереди
-        t.Timer = 0;
+        // [ИЗМЕНЕНО 11.12.2026] положение на участке — то же место, но считается с другой стороны (было t.Timer = 0 — поезд
+        // «перескакивал» к началу участка). Стоял у конца участка — теперь у его начала по новому ходу
+        t.Timer = wasEnd ? 0 : Math.Max(0, StepLen(t) - t.Timer);
+        t.EndAt = null;
         // [ИЗМЕНЕНО 30.11.2026] стоял — так и стоит до следующего шага (было: причина стиралась, и 2 с поезд считался
         // движущимся — «Отцепиться» отвечало «состав движется»)
         t.Waiting = t.Waiting.Length > 0 ? $"стоит на {t.Head?.Label}" : "";
@@ -406,21 +441,19 @@ public class TrainSim
     {
         foreach (var t in Trains.ToList())
         {
+            // [ИЗМЕНЕНО 11.12.2026] на стоянке Timer (место на участке) не сбрасывается — поезд стоит, где остановился (было t.Timer = 0)
             if ((t.FaultEngine || t.Derailed) && !t.Leaving)
             {
-                t.Timer = 0;
                 t.Waiting = $"стоит на {t.Head?.Label}";   // дежурный узнаёт причину от машиниста
                 continue;
             }
             if (t.NoLoco)   // [ДОБАВЛЕНО 23.10.2026, этап 7] отцепленные вагоны сами не едут
             {
-                t.Timer = 0;
                 t.Waiting = $"вагоны без локомотива на {t.Head?.Label}";
                 continue;
             }
             if (t.Fenced && !t.Leaving)   // [ДОБАВЛЕНО 27.11.2026] ограждён для осмотра — стоит
             {
-                t.Timer = 0;
                 Wait(t, $"стоит на {t.Head?.Label}: состав ограждён (осмотр) — снимите ограждение");
                 continue;
             }
@@ -428,7 +461,6 @@ public class TrainSim
             {
                 if (!t.Drive || t.StopOrder)
                 {
-                    t.Timer = 0;
                     Wait(t, t.StopOrder ? $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи"
                                         : t.ManualWhy.Length > 0 ? t.ManualWhy   // [ДОБАВЛЕНО 03.12.2026]
                                         : $"стоит на {t.Head?.Label}: ручное управление — ждёт машиниста");
@@ -436,30 +468,32 @@ public class TrainSim
                 }
                 if (t.DriveKmh < 0)   // [ДОБАВЛЕНО 03.12.2026, четвёртая правка] скорость 0 — стоит с включённым ходом
                 {
-                    t.Timer = 0;
                     Wait(t, $"стоит на {t.Head?.Label}: скорость 0 км/ч");
                     continue;
                 }
+                // [ДОБАВЛЕНО 11.12.2026] стоял у конца участка (дальше не пускало) и снова тронулся — сразу пробует проехать дальше
+                if (t.AtEnd) t.Timer = DriverStepSeconds;
                 // [ИЗМЕНЕНО 10.12.2026] Timer — пройденная часть секции (в секундах хода при 40 км/ч), а не время: скорость меняется на ходу
                 // (инерция пульта с рычагами в «Машинисте»), секция проходится по пройденному пути. Было: t.Timer += dt и порог ManualStep(t) —
                 // после торможения порог рос, и почти пройденная секция будто начиналась заново
-                t.Timer += dt * DriverStepSeconds / ManualStep(t);
+                else t.Timer += dt * DriverStepSeconds / ManualStep(t);
                 if (t.Timer + 1e-6 < DriverStepSeconds) continue;   // [ИЗМЕНЕНО 03.12.2026] скорость — ползунком машиниста
                 t.Timer = 0;
                 var before = t.Head;
                 Advance(t);
-                if (!t.Leaving && t.Head == before) { t.Drive = false; t.ManualWhy = t.Waiting; }   // препятствие — встал; машинисту снова «Вперёд» / «Назад»
+                if (!t.Leaving && t.Head == before) { t.Drive = false; t.ManualWhy = t.Waiting; t.EndAt = t.Head; }   // препятствие — встал у конца участка; машинисту снова «Вперёд» / «Назад»
                 continue;
             }
             if (t.StopOrder && !t.Leaving)   // [ДОБАВЛЕНО 23.10.2026, этап 4] «Остановка» по радиосвязи
             {
-                t.Timer = 0;
                 Wait(t, $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи");
                 continue;
             }
             if (!t.Leaving && Hold?.Invoke(t) is { } hold)   // [ДОБАВЛЕНО 22.10.2026, этап 5] стоянка по расписанию
             {
-                t.Timer = 0;
+                // [ИЗМЕНЕНО 11.12.2026] на стоянку встаёт посередине пути (доезжает до середины участка), было t.Timer = 0
+                double half = StepLen(t) / 2;
+                if (!t.AtEnd && t.Timer < half) t.Timer = Math.Min(t.Timer + dt, half);
                 Wait(t, hold);
                 continue;
             }
@@ -467,7 +501,9 @@ public class TrainSim
             // 1e-6 — от накопления погрешности 0.1+0.1+…; [ИЗМЕНЕНО 23.10.2026, этап 4] предупреждения — медленнее
             if (t.Timer + 1e-6 < StepSeconds * (SpeedFactor?.Invoke(t) ?? 1)) continue;
             t.Timer = 0;
+            var head0 = t.Head;
             Advance(t);
+            if (!t.Leaving && t.Head == head0) t.EndAt = t.Head;   // [ДОБАВЛЕНО 11.12.2026] не проехал — стоит у конца участка
         }
     }
 

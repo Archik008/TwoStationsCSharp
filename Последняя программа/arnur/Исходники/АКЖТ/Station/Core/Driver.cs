@@ -164,6 +164,9 @@ public static class Driver
     /// схемы, упор) — по первому светофору, как раньше.
     static string Als(VirtualTrain t, out RailSignal sig)
     {
+        // [ДОБАВЛЕНО 11.12.2026] КЛУБ смотрит туда, куда обращена кабина машиниста: едет назад (против кабины) или стоит, развернув ход
+        // назад, — светофоры другого направления не показывает, горит белый
+        if (t.Driver.Length > 0 && t.Dir != t.Cab) { sig = null; return "w"; }
         sig = sim.SignalAhead(t, !t.Shunting);
         if (t.Shunting) return "w";
         if (t.AlsRed) return "r";
