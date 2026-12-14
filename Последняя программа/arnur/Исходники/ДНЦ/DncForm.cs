@@ -244,6 +244,28 @@ public class DncForm : Form
         gDrive.Controls.Add(rbAuto);
         gDrive.Controls.Add(rbManual);
         flow.Controls.Add(gDrive);
+        // [ДОБАВЛЕНО 14.12.2026] как быстро локомотив машиниста идёт по схеме: ×1 — как сейчас, ×2 — вдвое быстрее (у всех станций)
+        var rowSpeed = new FlowLayoutPanel { AutoSize = true, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = new Padding(0, 4, 0, 0) };
+        rowSpeed.Controls.Add(new Label { Text = "Скорость движения ×", AutoSize = true, Margin = new Padding(3, 6, 0, 0) });
+        // выбрать из списка или вписать своё (1,75; 2.5; x3) и нажать Enter — или просто уйти из поля
+        var cbSpeed = new ComboBox { DropDownStyle = ComboBoxStyle.DropDown, Width = 64, Margin = new Padding(2, 2, 3, 0) };
+        cbSpeed.Items.AddRange(new object[] { "0,5", "1", "1,5", "2", "2,5", "3", "4", "5" });
+        static string SpeedText(double x) => x.ToString("0.##", System.Globalization.CultureInfo.GetCultureInfo("ru-RU"));
+        cbSpeed.Text = SpeedText(Settings.DriveSpeedX);
+        void ApplySpeed()
+        {
+            string s = cbSpeed.Text.Trim().Trim('x', 'X', '×', 'х', 'Х').Trim().Replace(',', '.');
+            if (double.TryParse(s, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var x) && x > 0)
+                Net.SetDriveSpeedAll(x);   // за пределами 0,25…10 — к ближайшей границе
+            cbSpeed.Text = SpeedText(Settings.DriveSpeedX);   // неверный ввод — вернуть текущее
+        }
+        cbSpeed.SelectionChangeCommitted += (_, _) => BeginInvoke(ApplySpeed);   // Text обновится после события
+        cbSpeed.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter) { ApplySpeed(); e.SuppressKeyPress = true; } };
+        cbSpeed.Leave += (_, _) => ApplySpeed();
+        tips.SetToolTip(cbSpeed, "Во сколько раз быстрее локомотивы машинистов (ручное управление) проезжают участки на схеме: 1 — обычно, 1,5; 2… — быстрее, 0,5 — вдвое медленнее. " +
+                                 "Выберите из списка или впишите своё (0,25…10) и нажмите Enter. У всех станций; спидометр машиниста не меняется");
+        rowSpeed.Controls.Add(cbSpeed);
+        flow.Controls.Add(rowSpeed);
         }
         flow.Controls.Add(Title("Журнал"));
 

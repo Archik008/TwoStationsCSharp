@@ -4,6 +4,13 @@
 
 ---
 
+# Версия 2.30 (14.12.2026) — скорость движения локомотивов машинистов задаёт ДНЦ
+
+Общие файлы Алгабаса (`Core\TrainSim.cs`, `Core\Driver.cs`, `Ui\TrainingUi.cs`): множитель `TrainSim.DriverSpeedX` из `d_mode {speedx}`.
+Подробно — CHANGES Алгабаса и «Машиниста».
+
+---
+
 # Версия 2.29 (11.12.2026) — поезд едет внутри участка; КЛУБ — по направлению кабины
 
 Общие файлы Алгабаса (`Core\TrainSim.cs`, `Core\Driver.cs`, `Ui\SchemePanel.cs`, `Core\Radio.cs`) и свой `Model\ModelHost.cs`

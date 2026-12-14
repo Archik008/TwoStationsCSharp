@@ -28,6 +28,8 @@ public static class Settings
     public static string Mode = "Work";
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление локомотивами (машинист) — у всех станций.</summary>
     public static bool Manual;
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Во сколько раз быстрее локомотивы машинистов идут по схеме (1, 1.5, 2…) — у всех станций.</summary>
+    public static double DriveSpeedX = 1;
     /// <summary>[ДОБАВЛЕНО 02.12.2026] «Машинист» на двух мониторах: кабина — на основном мониторе (схемы — на втором);
     /// по умолчанию наоборот. Меняет кнопка «⇄».</summary>
     public static bool CabOnPrimary;
@@ -64,6 +66,10 @@ public static class Settings
                     case "hide": if (v.IndexOf('|') > 0) Hidden.Add(v); break;
                     case "mode": if (v is "Work" or "Classic" or "Training") Mode = v; break;
                     case "manual": Manual = v == "1"; break;   // [ДОБАВЛЕНО 01.12.2026]
+                    case "drivex":   // [ДОБАВЛЕНО 14.12.2026]
+                        if (double.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var dx))
+                            DriveSpeedX = Math.Clamp(dx, 0.25, 10);
+                        break;
                     case "cab": CabOnPrimary = v == "primary"; break;   // [ДОБАВЛЕНО 02.12.2026]
                     case "order": ManualOrder = v == "manual"; break;
                     case "panel": if (v is "auto" or "left" or "right") PanelSide = v; break;
@@ -79,7 +85,8 @@ public static class Settings
         {
             Directory.CreateDirectory(Dir);
             var lines = new List<string> { $"server={Server}", $"max={Max}", "zoom=" + Zoom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), $"mode={Mode}", $"order={(ManualOrder ? "manual" : "auto")}", $"panel={PanelSide}",
-                                     $"manual={(Manual ? 1 : 0)}", $"cab={(CabOnPrimary ? "primary" : "second")}" };   // [ДОБАВЛЕНО 01.12.2026, 02.12.2026]
+                                     $"manual={(Manual ? 1 : 0)}", $"cab={(CabOnPrimary ? "primary" : "second")}",   // [ДОБАВЛЕНО 01.12.2026, 02.12.2026]
+                                     "drivex=" + DriveSpeedX.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) };   // [ДОБАВЛЕНО 14.12.2026]
             lines.AddRange(Tiles.Select(t => $"tile={t.station}|{t.scheme}"));
             lines.AddRange(Hidden.Select(h => $"hide={h}"));
             File.WriteAllLines(FilePath, lines);

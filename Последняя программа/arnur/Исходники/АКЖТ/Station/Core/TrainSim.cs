@@ -157,7 +157,11 @@ public class TrainSim
     public bool IsManual(VirtualTrain t) => ManualLocos && Drivable(t);
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Секунд на участок у локомотива машиниста: по скорости ползунка (40 км/ч — DriverStepSeconds).
     /// [ИЗМЕНЕНО 08.12.2026, десятая правка] было 40 км/ч — StepSeconds (2 с, как у поездов по сигналам)</summary>
-    public double ManualStep(VirtualTrain t) => t.DriveKmh > 0 ? DriverStepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : DriverStepSeconds;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+    // [ИЗМЕНЕНО 14.12.2026] делится на DriverSpeedX — множитель ДНЦ
+    public double ManualStep(VirtualTrain t) => (t.DriveKmh > 0 ? DriverStepSeconds * 40.0 / Math.Clamp(t.DriveKmh, 5, MaxKmh(t)) : DriverStepSeconds) / DriverSpeedX;   // [ИЗМЕНЕНО 03.12.2026, шестая правка] было до 80
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Во сколько раз быстрее идёт по схеме локомотив машиниста (1 — как в «движение_машиниста.txt»;
+    /// 2 — вдвое быстрее). Задаёт ДНЦ для всех станций (d_mode {speedx}, Core/Driver.cs). Спидометр машиниста не меняется.</summary>
+    public double DriverSpeedX = 1;
 
     // [ДОБАВЛЕНО 11.12.2026] Движение внутри участка. Timer — сколько участка пройдено: у локомотива машиниста — путь (в секундах хода
     // при 40 км/ч, из DriverStepSeconds), у поезда по сигналам — время (из StepSeconds). Остановился посреди участка — Timer

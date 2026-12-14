@@ -87,6 +87,8 @@ public class StationRt
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Ручное управление локомотивами у станции (как она сообщила); когда последний раз просили.</summary>
     public bool? Manual;
     public long ManualSentAt;
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Множитель скорости ручного движения у станции (как она сообщила); null — старая станция.</summary>
+    public double? SpeedX;
     /// <summary>Кнопки пульта (последний ответ с ui), null — не просили.</summary>
     public List<UiItem> Ui;
     /// <summary>[ДОБАВЛЕНО 18.11.2026] Набор маршрута начат: схема и светофор начала.</summary>
@@ -262,7 +264,18 @@ public static class Net
     {
         if (!Admin) return;
         st.ManualSentAt = Environment.TickCount64;
-        Send(st.Id, new { kind = "d_mode", manual = Settings.Manual });
+        Send(st.Id, new { kind = "d_mode", manual = Settings.Manual, speedx = Settings.DriveSpeedX });   // [ИЗМЕНЕНО 14.12.2026] + speedx
+    }
+
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Во сколько раз быстрее локомотивы машинистов идут по схеме — у всех станций.</summary>
+    public static void SetDriveSpeedAll(double x)
+    {
+        x = Math.Clamp(x, 0.25, 10);
+        if (Math.Abs(Settings.DriveSpeedX - x) < 1e-9) return;
+        Settings.DriveSpeedX = x;
+        Settings.Save();
+        foreach (var st in Stations.Values.Where(s => s.Online)) SendManual(st);
+        Say($"Скорость движения локомотивов машинистов: ×{x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)}");
     }
 
     public static void SetManualAll(bool on)
@@ -388,7 +401,10 @@ public static class Net
         if (st.Mode.Length > 0 && st.Mode != Settings.Mode && Environment.TickCount64 - st.ModeSentAt > 3000) SendMode(st);
         // [ДОБАВЛЕНО 01.12.2026] ручное управление у станции другое — ставим, как у ДНЦ (не чаще раза в 3 с)
         st.Manual = d.TryGetProperty("manual", out var mn) && mn.ValueKind is JsonValueKind.True or JsonValueKind.False ? mn.GetBoolean() : null;
-        if (st.Manual is bool sm && sm != Settings.Manual && Environment.TickCount64 - st.ManualSentAt > 3000) SendManual(st);
+        // [ДОБАВЛЕНО 14.12.2026] и множитель скорости ручного движения
+        st.SpeedX = d.TryGetProperty("speedx", out var sx) && sx.TryGetDouble(out var sxv) ? sxv : null;
+        bool speedOff = st.SpeedX is double ssx && Math.Abs(ssx - Settings.DriveSpeedX) > 1e-6;
+        if (st.Manual is bool sm && (sm != Settings.Manual || speedOff) && Environment.TickCount64 - st.ManualSentAt > 3000) SendManual(st);
         st.Control = Bool(d, "control");
         if (d.TryGetProperty("bg", out var bg) && bg.TryGetInt32(out var bgv)) st.Bg = Color.FromArgb(255, Color.FromArgb(bgv));
         if (d.TryGetProperty("ui", out var ue) && ue.ValueKind == JsonValueKind.Array)
