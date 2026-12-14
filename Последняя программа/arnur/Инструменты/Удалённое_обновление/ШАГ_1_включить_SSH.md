@@ -47,6 +47,54 @@ Set-NetFirewallRule -Name OpenSSH-Server-In-TCP -RemoteAddress LocalSubnet
 New-NetFirewallRule -Name OpenSSH-Server-In-TCP -DisplayName "OpenSSH Server (sshd)" -Direction Inbound -Protocol TCP -LocalPort 22 -Action Allow -RemoteAddress LocalSubnet
 ```
 
+### Если `Start-Service sshd` пишет «Не удается найти службу sshd» (Cannot find any service with service name 'sshd')
+
+Значит, SSH-сервер не установился — первая команда `Add-WindowsCapability` не сработала (часто она пишет ошибку
+красным, например `0x800f0954` или `0x800f081f`, и её легко не заметить). Посмотреть, установлен ли он:
+
+```powershell
+Get-WindowsCapability -Online -Name OpenSSH.Server*
+```
+
+`State : Installed` — установлен, просто перезагрузите компьютер и снова пункт 2 со `Start-Service sshd`.
+`State : NotPresent` — не установлен. Причины и что делать, по порядку:
+
+1. **Нет интернета** на этом компьютере — компонент скачивается с серверов Microsoft. Подключить интернет и повторить
+   `Add-WindowsCapability …`.
+2. **Через «Параметры»** (иногда проходит, когда команда не может): Параметры → Приложения (Система) → Дополнительные
+   компоненты → «Добавить компонент» / «Просмотреть функции» → найти «Сервер OpenSSH» → Установить. Затем пункт 2
+   начиная со `Start-Service sshd`.
+3. **Ошибка `0x800f0954`** — компьютер берёт обновления не с Windows Update, а с сервера организации (WSUS), и там
+   этого компонента нет. Разрешить качать дополнительные компоненты прямо с Windows Update и повторить установку:
+
+   ```powershell
+   New-Item -Path HKLM:\SOFTWARE\Policies\Microsoft\Windows\Servicing -Force | Out-Null
+   ```
+
+   ```powershell
+   Set-ItemProperty -Path HKLM:\SOFTWARE\Policies\Microsoft\Windows\Servicing -Name RepairContentServerSource -Value 2 -Type DWord
+   ```
+
+   ```powershell
+   Add-WindowsCapability -Online -Name OpenSSH.Server~~~~0.0.1.0
+   ```
+
+   (Это локальная политика «Указать параметры для установки необязательных компонентов» → «Скачивать содержимое
+   … непосредственно из Центра обновления Windows». Если компьютерами управляет системный администратор — лучше
+   сначала спросить его.)
+4. **Ничего не помогло или интернета нет вообще — установщик с флешки.** На любом компьютере с интернетом скачать
+   с официальной страницы Microsoft на GitHub — https://github.com/PowerShell/Win32-OpenSSH/releases — файл
+   `OpenSSH-Win64-v….msi` (последняя версия, раздел Assets), перенести на компьютер со станциями и установить
+   (PowerShell администратора; сначала перейти в папку с файлом, например `cd D:\` для флешки):
+
+   ```powershell
+   Get-ChildItem OpenSSH-Win64*.msi | Select-Object -First 1 | ForEach-Object { Start-Process msiexec -ArgumentList "/i `"$($_.FullName)`"" -Wait }
+   ```
+
+   Затем пункт 2 начиная со `Start-Service sshd` (если правило брандмауэра не найдено — команда `New-NetFirewallRule` выше).
+5. **Старая Windows 10** (версия ниже 1809; посмотреть — `Win + R` → `winver`): встроенного компонента нет —
+   способ 4 (установщик .msi).
+
 ## 3. Проверить
 
 ```powershell
