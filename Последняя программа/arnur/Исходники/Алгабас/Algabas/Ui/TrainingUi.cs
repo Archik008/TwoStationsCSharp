@@ -429,6 +429,7 @@ static class TrainingInput
             ["menu"] = MenuInfo(),   // [ДОБАВЛЕНО 01.12.2026] открытое меню — ДНЦ покажет его у себя, без снимка окна
             ["mode"] = UiSettings.Mode.ToString(),   // режим интерфейса — ДНЦ держит его одинаковым у всех станций
             ["manual"] = StationApp.Core.Driver.Manual,   // [ДОБАВЛЕНО 01.12.2026] ручное управление локомотивами — тоже задаёт ДНЦ
+            ["speedx"] = StationApp.Core.Driver.SpeedX,   // [ДОБАВЛЕНО 14.12.2026] множитель скорости ручного движения — задаёт ДНЦ
             ["sel"] = SelInfo(), ["lines"] = LinesInfo(), ["routes"] = wantRoutes ? RoutesInfo() : null,
             ["trains"] = TrainsOnShared(),
             ["vt"] = wantRoutes ? VirtualTrainsInfo() : null   // [ДОБАВЛЕНО 19.11.2026] виртуальные поезда — для ДНЦ

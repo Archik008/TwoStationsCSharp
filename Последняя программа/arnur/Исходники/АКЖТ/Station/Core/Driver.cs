@@ -13,7 +13,7 @@ namespace StationApp.Core;
 //  (упор, занятый участок, стрелка не по ходу). Поезда по расписанию и виртуальные — как раньше, по сигналам.
 //  Машинистов несколько: у каждого своё имя на сервере "drv-…"; локомотив, который ведёт один, другим не даётся.
 //
-//  ДНЦ → станция:        d_mode {manual}
+//  ДНЦ → станция:        d_mode {manual, speedx}       [ДОБАВЛЕНО 14.12.2026] speedx — во сколько раз быстрее идёт локомотив машиниста
 //  Машинист → станция:   t_info, t_scheme              — как у ДНЦ (лента схем) → s_info, s_scheme
 //                        d_list {}                     → s_drv_list {station, manual, locos:[…]}
 //                        d_take / d_release {train, tag}
@@ -93,10 +93,33 @@ public static class Driver
         Changed?.Invoke();
     }
 
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Во сколько раз быстрее локомотивы машинистов идут по схеме (TrainSim.DriverSpeedX).</summary>
+    public static double SpeedX => sim?.DriverSpeedX ?? 1;
+
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Задать множитель скорости ручного движения (0.25…10; by — кто).</summary>
+    public static void SetSpeedX(double x, string by)
+    {
+        if (sim == null || double.IsNaN(x)) return;
+        x = Math.Clamp(x, 0.25, 10);
+        if (Math.Abs(sim.DriverSpeedX - x) < 1e-9) return;
+        sim.DriverSpeedX = x;
+        string text = $"Скорость движения локомотивов машинистов: ×{x.ToString("0.##", System.Globalization.CultureInfo.InvariantCulture)} ({by})";
+        il.Say(text, LogKind.Train);
+        Training.Note(text);
+        il.NotifyChanged();
+        Changed?.Invoke();
+    }
+
     static void OnEvent(string from, JsonElement d)
     {
         string kind = Str(d, "kind");
-        if (from == Training.AdminId && kind == "d_mode") { SetManual(Bool(d, "manual"), "ДНЦ"); return; }
+        if (from == Training.AdminId && kind == "d_mode")
+        {
+            SetManual(Bool(d, "manual"), "ДНЦ");
+            // [ДОБАВЛЕНО 14.12.2026] множитель скорости ручного движения; старый ДНЦ его не шлёт — остаётся как был
+            if (d.TryGetProperty("speedx", out var sx) && sx.TryGetDouble(out var x)) SetSpeedX(x, "ДНЦ");
+            return;
+        }
         if (!from.StartsWith(Prefix)) return;
         try
         {
@@ -164,6 +187,9 @@ public static class Driver
     /// схемы, упор) — по первому светофору, как раньше.
     static string Als(VirtualTrain t, out RailSignal sig)
     {
+        // [ДОБАВЛЕНО 11.12.2026] КЛУБ смотрит туда, куда обращена кабина машиниста: едет назад (против кабины) или стоит, развернув ход
+        // назад, — светофоры другого направления не показывает, горит белый
+        if (t.Driver.Length > 0 && t.Dir != t.Cab) { sig = null; return "w"; }
         sig = sim.SignalAhead(t, !t.Shunting);
         if (t.Shunting) return "w";
         if (t.AlsRed) return "r";

@@ -1,0 +1,39 @@
+using StationEditor.Model;
+
+namespace SchemeGen;
+
+// [ДОБАВЛЕНО 14.12.2026] dotnet run -- [папка]  — пишет схемы в папку (по умолчанию Исходники\Станция по схеме\Станции)
+static class Program
+{
+    static int Main(string[] args)
+    {
+        Console.OutputEncoding = System.Text.Encoding.UTF8;
+        string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        string outDir = args.Length > 0 ? args[0] : Path.Combine(root, "Исходники", "Станция по схеме", "Станции");
+        int bad = 0;
+        foreach (var make in new Func<Builder>[] { KazybekBek.Make, Aksenger.Make })
+        {
+            var b = make();
+            var st = b.Build();
+            Console.WriteLine($"\n===== {b.Name}: клеток {st.Tiles.Count}");
+            foreach (var e in b.Errors) { Console.WriteLine("   !! " + e); bad++; }
+            st = StationFile.FromJson(StationFile.ToJson(st));   // как при открытии файла
+            var routes = RouteFinder.FindRoutes(st);
+            foreach (var p in Validator.Validate(st, routes))
+            {
+                if (p.Level == "err") bad++;
+                Console.WriteLine($"   [{p.Level}] {p.Text}");
+            }
+            foreach (var w in TwoWays.Find(st)) { Console.WriteLine("   !! два пути через участок: " + w); bad++; }
+            int sws = st.Tiles.Values.Where(t => t.T == "switch").Select(t => t.Name).Distinct().Count();
+            var all = Core.AllSignals(st);
+            Console.WriteLine($"   стрелок {sws}, светофоров {all.Count} (поездных {all.Count(s => Core.IsTrainStart(s.Sig.Kind))}, " +
+                              $"маневровых {all.Count(s => s.Sig.Kind == "shunt")}, проходных {all.Count(s => s.Sig.Kind == "block")})");
+            var path = Path.Combine(outDir, $"Станция {b.Name}.station.json");
+            StationFile.Save(st, path);
+            Console.WriteLine("   записано: " + path);
+        }
+        Console.WriteLine(bad == 0 ? "\nОШИБОК НЕТ" : $"\nОШИБОК: {bad}");
+        return bad == 0 ? 0 : 1;
+    }
+}

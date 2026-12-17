@@ -946,6 +946,8 @@ public class JsonLayout
         }
 
         // направление однопутного перегона: стрелка и подпись под его путём — ниже всех клеток и надписей над этим местом
+        // [ДОБАВЛЕНО 14.12.2026] два перегона над одним местом (двухпутный: I и II главные) — подписи одна под другой, а не друг на друге
+        var placedDirs = new List<(float X1, float X2, float Y)>();
         // [ИЗМЕНЕНО 14.12.2026] двухпутный: подписи в том же порядке, что пути, — верхний путь первым
         foreach (var line in Lines.OrderBy(l => l.Sections.SelectMany(s => tilesOf[s.Label]).Min(k => TC.Parse(k).Y)))
         {
@@ -954,6 +956,8 @@ public class JsonLayout
             float low = St.Tiles.Keys.Concat(St.Texts.Keys).Select(k => Ctr(k))
                           .Where(p => p.X >= x1 - CX && p.X <= x2 + CX).Max(p => p.Y);
             if (g.Crossings.Any(c => c.X >= x1 - CX && c.X <= x2 + CX)) low += 24;   // [14.12.2026] под подписью «Переезд»
+            while (placedDirs.Any(d => d.X1 < x2 + CX && x1 < d.X2 + CX && Math.Abs(d.Y - low) < 1)) low += 50;
+            placedDirs.Add((x1, x2, low));
             float arrowY = low + 52, textY = low + 76;
             // [ДОБАВЛЕНО 14.12.2026] двухпутный перегон: у второго пути та же подпись на том же месте — ставим ниже
             while (g.Directions.Any(o => Math.Abs(o.ArrowY - arrowY) < 40 && o.ArrowX1 < x2 && o.ArrowX2 > x1)) { arrowY += 48; textY += 48; }

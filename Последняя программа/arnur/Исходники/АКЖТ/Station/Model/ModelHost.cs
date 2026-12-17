@@ -100,6 +100,7 @@ public static class ModelHost
         double mdt = Training.ModelDt(dt);
         Model.IL.Tick(mdt);
         Model.Trains.Tick(mdt);
+        if (Model.Trains.AnyMoved()) dirty = true;     // [ДОБАВЛЕНО 11.12.2026] поезд едет по участку — ярлык движется
         Training.Tick(dt);
         Dispatch.Tick();
 
