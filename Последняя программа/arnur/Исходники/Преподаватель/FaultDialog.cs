@@ -99,7 +99,7 @@ public class ExpressDialog : Form
     readonly FlowLayoutPanel trList = new() { Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown, AutoScroll = true };
     readonly ComboBox cbCond = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 300 };
     readonly ComboBox cbTrain = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 220 };
-    readonly NumericUpDown numTrain = new() { Minimum = 1, Maximum = 99999, Width = 80, Visible = false };
+    readonly NumericUpDown numTrain = new() { Minimum = 1, Maximum = 9999999, Width = 80, Visible = false };   // [ИЗМЕНЕНО 17.12.2026] было 99999: номер поезда теперь с года (2026001)
     readonly CheckBox chkNow = new() { Text = "Немедленно", AutoSize = true, Checked = true };
     readonly DateTimePicker time = new() { Format = DateTimePickerFormat.Custom, CustomFormat = "HH:mm:ss", ShowUpDown = true, Width = 100, Enabled = false };
     readonly Button bOk = new() { Text = "Принять", Width = 110, Height = 32, Enabled = false };

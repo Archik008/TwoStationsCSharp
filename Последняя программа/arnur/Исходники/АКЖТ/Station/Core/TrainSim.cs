@@ -269,6 +269,8 @@ public class TrainSim
     /// <summary>[ДОБАВЛЕНО 27.11.2026] Сколько подсекций занимает локомотив (окно «Параметры», Ui/UiSettings.cs).</summary>
     public int LocoSlots = 1;
     int counter;
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Номер поставленного поезда начинается с текущего года: 2026 → 2026001, 2026002…</summary>
+    static int YearBase => DateTime.Now.Year * 1000;
 
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Поезд уходит со схемы (на соседнюю станцию): поезд, участок, с которого
     /// уходит, шаг топологии. Связь диспетчеров передаёт такой поезд соседу.</summary>
@@ -335,8 +337,9 @@ public class TrainSim
             il.Say($"Нельзя поставить поезд: участок {at.Label} занят", LogKind.Refuse);
             return null;
         }
-        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed
+        var t = new VirtualTrain { Number = YearBase + ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed; [ИЗМЕНЕНО 17.12.2026] номер — с текущего года
         // чётные номера — чётное направление (→), нечётные — нечётное (←), как на ЖД
+        // [ДОБАВЛЕНО 17.12.2026] номер начинается с года: 2026002, 2026001, 2026004… (2026000 — чётное, чётность сохраняется)
         t.Cells.Add(at);
         at.TrainCount++;
         Trains.Add(t);
