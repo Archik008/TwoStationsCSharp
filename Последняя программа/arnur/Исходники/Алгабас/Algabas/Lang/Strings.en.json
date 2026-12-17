@@ -4056,5 +4056,7 @@
 "двигатель работает": "engine running",
 "Двигатель запущен": "Engine started",
 "Двигатель заглушен": "Engine stopped",
-"Запуск / остановка двигателя": "Start / stop engine"
+"Запуск / остановка двигателя": "Start / stop engine",
+"Двигатель не запущен — нажмите «🔑 Запуск двигателя»": "Engine not started — press «🔑 Start engine»",
+"двигатель запущен без звука": "engine started without sound"
 }

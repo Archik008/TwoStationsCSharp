@@ -54,7 +54,9 @@ namespace DriverApp;
 //  локомотивом, когда он переходит на другой участок (Follow → DncForm.FollowTrain).
 //  [ДОБАВЛЕНО 17.12.2026] Кнопка «🔑 Запуск двигателя» (под прицепкой; на пульте — действие engine): звук запуска
 //  (EngineSound, «engine_sound=» в «пульт.txt», по умолчанию Звуки\звук_двигателя.wav), повторно — заглушить.
-//  На движение не влияет.
+//  [ИЗМЕНЕНО 17.12.2026, вторая правка] Без запущенного двигателя локомотив не едет: «Вперёд / Назад» (окно, энкодеры
+//  пульта) не уходят станции, у пульта с рычагами нет тяги; заглушили на ходу — «стоп» (с рычагами — выбег).
+//  Было: на движение не влиял.
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
@@ -296,6 +298,7 @@ public class DriverPanel : FlowLayoutPanel
         ShowSound();   // [ДОБАВЛЕНО 08.12.2026, десятая правка] звук кончился сам / треск пульта — индикатор
         ShowEngine();  // [ДОБАВЛЕНО 17.12.2026] звук запуска кончился — «двигатель работает»
         var l = Selected();
+        EngineHold(l); // [ДОБАВЛЕНО 17.12.2026, вторая правка] двигатель заглушен, а свой локомотив едет — «стоп»
         float target = 0;
         if (l != null && l.Drive)
         {
@@ -357,6 +360,12 @@ public class DriverPanel : FlowLayoutPanel
             // Тяга вернётся, когда контроллер побывает в 0. Быстрее встать — 1 ТП / 2 ТП. Было: скорость 0 сразу и «стоп» станции
             leverArmed = false;
             Msg(vDir != 0 ? "Стоп: тяга снята — выбег до остановки (быстрее — 1 ТП или 2 ТП)" : "Стоп: тяга снята", true);
+            return;
+        }
+        // [ДОБАВЛЕНО 17.12.2026, вторая правка] двигатель заглушен — локомотив не едет («Стоп» — можно всегда)
+        if (!engineOn && kind == "d_move" && args.FirstOrDefault(a => a.k == "dir").v is string ed && ed != "stop")
+        {
+            Msg(EngineOffText, false);
             return;
         }
         var d = new Dictionary<string, object> { ["kind"] = kind, ["train"] = l.N, ["tag"] = "d" + (++seq) };
@@ -598,6 +607,7 @@ public class DriverPanel : FlowLayoutPanel
     bool engineOn;
     string engineShown;
     string enginePath = EngineSound.DefaultPath;
+    long engineStopSentAt;   // [ДОБАВЛЕНО 17.12.2026, вторая правка] когда последний раз слали «стоп» из-за заглушенного двигателя
     // [ДОБАВЛЕНО 07.12.2026] раскладка кнопок в «пульт.txt»: 2 — под пульт с энкодерами (BTN3 — звук). Файл без «layout=2»
     // (прошлые раскладки) — кнопки по умолчанию, порт и pot= сохраняются
     const int PultLayout = 2;
@@ -967,7 +977,7 @@ public class DriverPanel : FlowLayoutPanel
         }
         int max = MaxOf(l);
         bool against = lRev != 0 && vDir != 0 && vDir != lRev;
-        bool traction = leverArmed && lPos > 0 && lRev != 0 && !against;
+        bool traction = engineOn && leverArmed && lPos > 0 && lRev != 0 && !against;   // [ИЗМЕНЕНО 17.12.2026, вторая правка] + двигатель запущен (заглушили на ходу — выбег)
         double target = traction ? max * posPct[Math.Clamp(lPos, 1, 3) - 1] / 100.0 : 0;
         double heavy = 1 + 0.08 * l.Consist.Count;   // с вагонами разгон медленнее
         double v = vKmh;
@@ -1014,6 +1024,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 10.12.2026, третья правка] ручка — по позиции контроллера всегда (было: цель тяги — при реверсе в 0, без «через 0» стояла на 0, будто ползунок не работает)
         ShowLeverSlider(max);
         // почему тяги нет — строкой пульта (OnLever)
+        if (leverWhy.Length == 0 && lPos > 0 && !engineOn) leverWhy = EngineOffText;   // [ДОБАВЛЕНО 17.12.2026, вторая правка]
         if (leverWhy.Length == 0 && lPos > 0 && leverArmed && lRev == 0) leverWhy = "Реверс в нейтрали — тяги нет: переведите реверс вперёд или назад";
     }
 
@@ -1065,10 +1076,34 @@ public class DriverPanel : FlowLayoutPanel
             engineOn = false;
             EngineSound.Stop();
             Msg("Двигатель заглушен", true);
+            engineStopSentAt = 0;
+            EngineHold(Selected());   // [ДОБАВЛЕНО 17.12.2026, вторая правка] ехал — встаёт (с пультом-рычагами — выбегом, TickLever)
         }
-        else if (EngineSound.Start(enginePath) is { } why) Msg(why, false);
-        else { engineOn = true; Msg("Двигатель запущен", true); }
+        else
+        {
+            engineOn = true;
+            // [ИЗМЕНЕНО 17.12.2026, вторая правка] нет файла звука — двигатель всё равно запущен (без звука), иначе ехать было бы нельзя
+            if (EngineSound.Start(enginePath) is { } why) Msg(L.T(why) + " — " + L.T("двигатель запущен без звука"), false);
+            else Msg("Двигатель запущен", true);
+            // [ДОБАВЛЕНО 17.12.2026, вторая правка] реверсор пульта с энкодерами уже вперёд / назад — ход сразу (без двигателя не ушёл)
+            if (pult != null && !LeverOn && revPos != 0 && Selected() is { Drive: false }) Send("d_move", ("dir", revPos > 0 ? "fwd" : "back"));
+        }
         ShowEngine();
+    }
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, вторая правка] Что сказать, когда хотят ехать с заглушенным двигателем.</summary>
+    const string EngineOffText = "Двигатель не запущен — нажмите «🔑 Запуск двигателя»";
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, вторая правка] Двигатель заглушен, а свой локомотив едет (заглушили на ходу, ехал ещё до
+    /// запуска программы) — станции «стоп», не чаще раза в 1,5 с. С пультом-рычагами не нужно: там без двигателя нет тяги
+    /// и локомотив встаёт выбегом (TickLever).</summary>
+    void EngineHold(Loco l)
+    {
+        if (engineOn || LeverOn || l == null || !l.Drive || l.Driver != Net.Me) return;
+        long now = Environment.TickCount64;
+        if (now - engineStopSentAt < 1500) return;
+        engineStopSentAt = now;
+        Send("d_move", ("dir", "stop"));
     }
 
     /// <summary>[ДОБАВЛЕНО 17.12.2026] Кнопка двигателя: заглушен — «🔑 Запуск двигателя»; запущен — зелёная,
