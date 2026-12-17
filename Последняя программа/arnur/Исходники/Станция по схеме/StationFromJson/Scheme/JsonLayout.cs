@@ -930,12 +930,16 @@ public class JsonLayout
         }
 
         // направление однопутного перегона: стрелка и подпись под его путём — ниже всех клеток и надписей над этим местом
+        // [ДОБАВЛЕНО 14.12.2026] два перегона над одним местом (двухпутный: I и II главные) — подписи одна под другой, а не друг на друге
+        var placedDirs = new List<(float X1, float X2, float Y)>();
         foreach (var line in Lines)
         {
             var pts = line.Sections.SelectMany(s => tilesOf[s.Label]).Select(Ctr).ToList();
             float x1 = pts.Min(p => p.X), x2 = pts.Max(p => p.X);
             float low = St.Tiles.Keys.Concat(St.Texts.Keys).Select(k => Ctr(k))
                           .Where(p => p.X >= x1 - CX && p.X <= x2 + CX).Max(p => p.Y);
+            while (placedDirs.Any(d => d.X1 < x2 + CX && x1 < d.X2 + CX && Math.Abs(d.Y - low) < 1)) low += 50;
+            placedDirs.Add((x1, x2, low));
             float arrowY = low + 52, textY = low + 76;
             g.Directions.Add(new DirectionGeom
             {

@@ -178,6 +178,17 @@ public class TrainSim
         double len = StepLen(t);
         return len > 0 ? Math.Clamp(t.Timer / len, 0, 1) : 0;
     }
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Светофор в конце участка головы (попутный), перед которым поезд стоит или встанет —
+    /// он для поезда закрыт; null — такого нет. По нему схема ставит ярлык поезда перед огнями, а не на них.</summary>
+    public RailSignal SignalToStopAt(VirtualTrain t)
+    {
+        if (t == null || t.Leaving || t.Head == null) return null;
+        TrackStep step;
+        try { step = next(t.Head, t.Dir); } catch { return null; }
+        if (step?.Signal == null || step.Signal.Dir != t.Dir) return null;
+        bool standing = t.AtEnd || t.Waiting.Length > 0;
+        return standing || SignalStop(t, step) != null ? step.Signal : null;
+    }
     /// <summary>Поезда сдвинулись с прошлого вызова (ярлыки на схеме двигаются — перерисовать). Помнит положение в VirtualTrain.Shown.</summary>
     public bool AnyMoved()
     {

@@ -604,6 +604,8 @@ class RailSchemePanel : Panel
         trainRects.Clear();
         hintRects.Clear();
         var stacked = new Dictionary<TrackSection, int>();   // [ДОБАВЛЕНО 26.11.2026] сколько ярлыков уже на участке
+        // [ДОБАВЛЕНО 17.12.2026] ушедшие поезда — из запомненных путей ярлыков
+        foreach (var gone in lastPath.Keys.Where(k => !ModelHost.Model.Trains.Trains.Contains(k)).ToList()) lastPath.Remove(gone);
         foreach (var t in ModelHost.Model.Trains.Trains)
         {
             var head = t.Head;
@@ -622,6 +624,21 @@ class RailSchemePanel : Panel
             stacked.TryGetValue(head, out int level);
             stacked[head] = level + 1;
             var r = new RectangleF(mid.X - size.Width / 2 - 4, mid.Y - 11 - 22 - level * 30, size.Width + 8, 22);
+            // [ДОБАВЛЕНО 17.12.2026] поезд стоит (или встанет) у закрытого светофора в конце участка — ярлык перед светофором, а не
+            // на нём: с 17.12.2026 ярлык доезжает до конца участка и ложился на огни. Отступает по пути поезда, пока не освободит
+            // огни (на ходу, у открытого светофора — как было: ярлык проезжает светофор вместе с поездом)
+            if (ModelHost.Model.Trains.SignalToStopAt(t) is { } stopSig && G.Signals.FirstOrDefault(x => IL.Signals.TryGetValue(x.SignalId, out var xs) && xs == stopSig) is { } sgeo)
+            {
+                var box = SignalRect(sgeo);
+                box = RectangleF.Union(box, new RectangleF(sgeo.Foot.X - 3, r.Y - 4, 6, r.Height + 8));   // и мачта: ярлык целиком до светофора
+                double f = ModelHost.Model.Trains.Progress(t);
+                for (int i = 0; i < 100 && r.IntersectsWith(box) && f > 0; i++)
+                {
+                    f = Math.Max(0, f - 0.01);
+                    var m = AlongPath(path, f);
+                    r = new RectangleF(m.X - size.Width / 2 - 4, m.Y - 11 - 22 - level * 30, size.Width + 8, 22);
+                }
+            }
             trainRects.Add((t, r));
             using var bb = new SolidBrush(t.Waiting.Length > 0 ? Color.FromArgb(120, 40, 40)
                                          : t.Shunting ? Color.FromArgb(20, 110, 100) : Color.FromArgb(25, 60, 140));
@@ -656,10 +673,18 @@ class RailSchemePanel : Panel
     static double Dist(PointF a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
 
     /// <summary>[ДОБАВЛЕНО 17.12.2026] Ломаная, по которой голова поезда идёт через участок head (по ходу поезда); null — участка нет на этой схеме.</summary>
+    // [ДОБАВЛЕНО 17.12.2026] Путь ярлыка по поезду: пока поезд на том же участке и едет в ту же сторону. Остановился — хвост
+    // «подтягивается» (TrainSim.Wait) и участок позади забывается; без него путь считался заново от любого свободного конца, и
+    // ярлык стоящего поезда перескакивал на другую ветку участка (на Казыбек Бек, Аксенгере — до 590 точек: поезд встал на
+    // продолжении отклонения, а стрелка стоит на прямую). Теперь без участка позади ярлык остаётся на прежнем пути.
+    readonly Dictionary<VirtualTrain, (TrackSection Head, Dir Dir, PointF[] Path)> lastPath = new();
+
     PointF[] TrainPath(VirtualTrain t, TrackSection head)
     {
         var all = G.Pieces.Where(p => p.SectionId == head.Id && p.Pts.Length >= 2).ToList();
         if (all.Count == 0) return null;
+        if (!t.Cells.Any(c => c != head) && lastPath.TryGetValue(t, out var last) && last.Head == head && last.Dir == t.Dir)
+            return last.Path;   // [ДОБАВЛЕНО 17.12.2026] стоит, участок позади забыт — путь прежний
         // куски, по которым идёт поезд: простые и ветки стрелок, на которые стрелка переведена (как на схеме — ShownPlus)
         var act = all.Where(p => p.SwitchId == null || !IL.Switches.TryGetValue(p.SwitchId, out var sw) || sw.ShownPlus == p.StraightBranch).ToList();
         if (act.Count == 0) act = all;
@@ -716,7 +741,9 @@ class RailSchemePanel : Panel
             if (key.CompareTo(bestKey) > 0) { bestKey = key; best = pts.ToArray(); }
         }
         foreach (var s in starts) Walk(s, new List<PointF> { s }, new HashSet<TrackPiece>(), 0);
-        return best ?? act[0].Pts;
+        var res = best ?? act[0].Pts;
+        lastPath[t] = (head, t.Dir, res);   // [ДОБАВЛЕНО 17.12.2026]
+        return res;
     }
 
     /// <summary>[ДОБАВЛЕНО 17.12.2026] Точка на ломаной: f = 0 — первая точка, 1 — последняя (по длине).</summary>

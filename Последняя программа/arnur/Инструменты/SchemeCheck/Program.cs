@@ -24,6 +24,15 @@ static class Program
         // снимок окна: --shot файл.station.json снимок.png "маршрут1;маршрут2" [ширина высота]
         int si = Array.IndexOf(args, "--shot");
         if (si >= 0) { Shot(args[si + 1], args[si + 2], args.Length > si + 3 ? args[si + 3] : "", args.Length > si + 5 ? new Size(int.Parse(args[si + 4]), int.Parse(args[si + 5])) : new Size(1600, 950)); return; }
+        // [ДОБАВЛЕНО 14.12.2026] вся схема одной картинкой: --full файл.station.json снимок.png [ширина]
+        int fi = Array.IndexOf(args, "--full");
+        if (fi >= 0) { Full(args[fi + 1], args[fi + 2], args.Length > fi + 3 ? int.Parse(args[fi + 3]) : 4000); return; }
+        // [ДОБАВЛЕНО 17.12.2026] бесшовное движение (Машинист 1.31): --drive файл.station.json
+        int di = Array.IndexOf(args, "--drive");
+        if (di >= 0) { Drive(args[di + 1], args.Length > di + 2 ? args[di + 2] : null); return; }
+        // [ДОБАВЛЕНО 17.12.2026] поезд стоит у закрытого светофора: --stand файл.station.json участок R|L снимок.png
+        int ti = Array.IndexOf(args, "--stand");
+        if (ti >= 0) { Stand(args[ti + 1], args[ti + 2], args[ti + 3] == "R" ? Dir.Right : Dir.Left, args[ti + 4]); return; }
         var files = args.Where(File.Exists).ToList();
         if (files.Count == 0)
         {
@@ -140,6 +149,112 @@ static class Program
     }
 
     static IEnumerable<Control> All(Control c) => c.Controls.Cast<Control>().SelectMany(x => All(x).Prepend(x));
+
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Вся схема (без окна и прокрутки) — панель схемы шириной width, высота — по схеме.</summary>
+    // [ДОБАВЛЕНО 17.12.2026] Локомотив машиниста (80 км/ч, шаг 0,1 с) со всех участков в обе стороны при всех стрелках в плюсе,
+    // в минусе и при 6 случайных положениях; ярлык — как на схеме (RailSchemePanel.TrainPath / AlongPath, через отражение).
+    // Скачок — сдвиг ярлыка за шаг больше Jump точек (обычный шаг внутри участка — единицы точек).
+    static void Drive(string file, string trace = null)
+    {
+        const double Jump = 10;   // сверх пути, пройденного за шаг
+        Application.EnableVisualStyles();
+        ModelHost.Start(file);
+        var view = ModelHost.Model.Layout.View;
+        view.MinScale = 0;
+        var geo = view.Geo;
+        using var panel = new RailSchemePanel(view) { Size = new Size((int)geo.DesignW, (int)geo.DesignH) };
+        panel.CreateControl();
+        var fl = System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Static;
+        var trainPath = typeof(RailSchemePanel).GetMethod("TrainPath", fl);
+        var alongPath = typeof(RailSchemePanel).GetMethod("AlongPath", fl);
+        var sim = ModelHost.Model.Trains;
+        var il = ModelHost.Model.IL;
+        sim.ManualLocos = true;
+        var sws = il.Switches.Values.ToList();
+        int trips = 0, bad = 0;
+        var seen = new HashSet<string>();
+        foreach (var s in il.Sections.Values.ToList())
+            if (trace == null || s.Label == trace)
+            foreach (var dir in new[] { Dir.Right, Dir.Left })
+                for (int cfg = 0; cfg < 8; cfg++)
+                {
+                    var rnd = new Random(s.Label.Aggregate(cfg * 2 + (dir == Dir.Right ? 1 : 0), (h, c) => h * 31 + c));
+                    foreach (var w in sws) w.Plus = cfg == 0 || cfg != 1 && rnd.Next(2) == 0;
+                    sim.RemoveAll();
+                    VirtualTrain t;
+                    try { t = sim.Spawn(s, dir, shunting: true); } catch { continue; }
+                    if (t == null) continue;
+                    t.Drive = true; t.DriveKmh = 80;
+                    trips++;
+                    PointF? prev = null; TrackSection prevHead = null; double prevProg = 0, prevLen = 0;
+                    for (int i = 0; i < 4000 && !t.Leaving && t.Drive && sim.Trains.Contains(t); i++)
+                    {
+                        sim.Tick(0.1);
+                        if (t.Leaving || t.Head == null) break;
+                        var path = (PointF[])trainPath.Invoke(panel, new object[] { t, t.Head });
+                        if (path == null) break;
+                        double prog = sim.Progress(t), len = 0;
+                        for (int j = 0; j + 1 < path.Length; j++) len += Math.Sqrt((path[j + 1].X - path[j].X) * (path[j + 1].X - path[j].X) + (path[j + 1].Y - path[j].Y) * (path[j + 1].Y - path[j].Y));
+                        var p = (PointF)alongPath.Invoke(null, new object[] { path, prog });
+                        // сколько ярлык должен пройти за шаг по пути: внутри участка — по его линии, на стыке — остаток прежнего и начало нового
+                        double want = t.Head == prevHead ? len * Math.Abs(prog - prevProg) : prevLen * (1 - prevProg) + len * prog;
+                        if (prev is PointF q)
+                        {
+                            double d = Math.Sqrt((p.X - q.X) * (p.X - q.X) + (p.Y - q.Y) * (p.Y - q.Y));
+                            if (d > want + Jump && seen.Add($"{prevHead?.Label}>{t.Head.Label}"))
+                            {
+                                bad++;
+                                Bad($"скачок {d:0} точек{(t.Drive ? " на ходу" : " при остановке")}: {prevHead?.Label} → {t.Head.Label} ({(dir == Dir.Right ? "→" : "←")}, со старта {s.Label})");
+                            }
+                        }
+                        if (trace != null) Console.WriteLine($"   cfg{cfg} {dir} {t.Head.Label} prog={sim.Progress(t):0.00} at=({p.X:0},{p.Y:0}) cells={string.Join(",", t.Cells.Select(c => c.Label))} path={string.Join(" ", path.Select(z => $"({z.X:0},{z.Y:0})"))}");
+                        prev = p; prevHead = t.Head; prevProg = prog; prevLen = len;
+                    }
+                }
+        sim.RemoveAll();
+        Console.WriteLine($"{Path.GetFileName(file)}: поездок {trips}, мест со скачком ярлыка {bad}");
+    }
+
+    // [ДОБАВЛЕНО 17.12.2026] Поезд (по сигналам) с участка едет до закрытого светофора и встаёт; снимок всей схемы и где ярлык
+    static void Stand(string file, string section, Dir dir, string png)
+    {
+        Application.EnableVisualStyles();
+        ModelHost.Start(file);
+        var view = ModelHost.Model.Layout.View;
+        view.MinScale = 0;
+        var geo = view.Geo;
+        int width = (int)geo.DesignW, height = (int)geo.DesignH + 80;
+        using var panel = new RailSchemePanel(view) { Size = new Size(width, height) };
+        panel.CreateControl();
+        var sim = ModelHost.Model.Trains;
+        var s = ModelHost.Model.IL.Sections.Values.First(x => x.Label == section);
+        var t = sim.Spawn(s, dir);
+        for (int i = 0; i < 600 && t.Waiting.Length == 0; i++) sim.Tick(0.1);
+        for (int i = 0; i < 50; i++) sim.Tick(0.1);
+        var stop = sim.SignalToStopAt(t);
+        Console.WriteLine($"поезд №{t.Number} на {t.Head?.Label}, прогресс {sim.Progress(t):0.00}, «{t.Waiting}», светофор впереди: {stop?.Label ?? "нет"}");
+        using var bmp = new Bitmap(width, height);
+        panel.DrawToBitmap(bmp, new Rectangle(0, 0, width, height));
+        var rects = (System.Collections.IList)typeof(RailSchemePanel).GetField("trainRects", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).GetValue(panel);
+        foreach (var o in rects) Console.WriteLine("   ярлык: " + o);
+        bmp.Save(png);
+    }
+
+    static void Full(string file, string png, int width)
+    {
+        Application.EnableVisualStyles();
+        ModelHost.Start(file);
+        var view = ModelHost.Model.Layout.View;
+        view.MinScale = 0;
+        var geo = view.Geo;
+        int height = (int)(width * geo.DesignH / geo.DesignW) + 80;
+        using var panel = new RailSchemePanel(view) { Size = new Size(width, height) };
+        panel.CreateControl();
+        using var bmp = new Bitmap(width, height);
+        panel.DrawToBitmap(bmp, new Rectangle(0, 0, width, height));
+        bmp.Save(png);
+        Console.WriteLine($"снимок всей схемы: {png} ({width}×{height})");
+    }
 
     static void Shot(string file, string png, string routes, Size size)   // [23.11.2026] + размер окна
     {
