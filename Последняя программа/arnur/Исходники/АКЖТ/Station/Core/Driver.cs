@@ -50,6 +50,7 @@ public static class Driver
         sim.ManualLocos = StationApp.Ui.UiSettings.ManualDrive;
         DispatchLink.EventReceived += OnEvent;
         sim.DriverPassedAtDanger += OnPassedAtDanger;   // [ДОБАВЛЕНО 10.12.2026]
+        sim.DriverCutSwitch += OnCutSwitch;   // [ДОБАВЛЕНО 17.12.2026, третья правка]
     }
 
     public static bool Manual => sim?.ManualLocos == true;
@@ -66,6 +67,17 @@ public static class Driver
         string text = $"Машинист: №{t.Number} проследовал светофор {s.Label} с запрещающим показанием ({AspectInfo.Short(s.Aspect)})" +
                       (t.Shunting ? " — маневровому нужен лунно-белый" : "") + " — нарушение";
         var v = new Violation(DateTime.Now, t.Number, t.Driver, s.Label, AspectInfo.Short(s.Aspect), t.Head?.Label ?? "", text);
+        if (Violations.Count < 1000) Violations.Add(v);
+        il.Say(text, LogKind.Refuse);
+        Training.Note(text);
+        Violated?.Invoke(v);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, третья правка] Машинист взрезал стрелку (поехал на неё, стоящую не по ходу) — нарушение, как проезд запрещающего.</summary>
+    static void OnCutSwitch(VirtualTrain t, RailSwitch sw)
+    {
+        string text = $"Машинист: №{t.Number} взрезал стрелку {sw.Label} (поехал на неё, когда она стояла не по ходу) — нарушение";
+        var v = new Violation(DateTime.Now, t.Number, t.Driver, "стрелка " + sw.Label, "взрез", t.Head?.Label ?? "", text);
         if (Violations.Count < 1000) Violations.Add(v);
         il.Say(text, LogKind.Refuse);
         Training.Note(text);

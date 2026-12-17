@@ -281,6 +281,9 @@ public class TrainSim
     /// маневровому — не лунно-белый): программа его не держит — решает человек, а нарушение записывается (Core/Driver.cs).
     /// Аргументы: состав, светофор, почему встал бы.</summary>
     public event Action<VirtualTrain, RailSignal, string> DriverPassedAtDanger;
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, третья правка] Машинист в ручном режиме взрезал стрелку (поехал на неё, когда она стоит не по ходу):
+    /// программа не держит — решает человек, а нарушение записывается (Core/Driver.cs).</summary>
+    public event Action<VirtualTrain, RailSwitch> DriverCutSwitch;
     /// <summary>[ДОБАВЛЕНО 22.10.2026, этап 5] Почему поезд должен стоять (стоянка по расписанию, Core/Schedule.cs), null — может ехать.</summary>
     public Func<VirtualTrain, string> Hold;
 
@@ -758,12 +761,16 @@ public class TrainSim
     /// который едет по маршруту (участок замкнут) или не может остановиться (отказ тормозов); иначе поезд просто стоит.</summary>
     TrackStep TryCut(VirtualTrain t, TrackSection head)
     {
-        if (head.LockedBy == null && !t.FaultBrakes) return null;
+        // [ИЗМЕНЕНО 17.12.2026, третья правка] и у локомотива машиниста — всегда: ехать ли через стрелку не по ходу, решает он
+        if (head.LockedBy == null && !t.FaultBrakes && !IsManual(t)) return null;
         // [ДОБАВЛЕНО 03.12.2026, пятая правка] локомотив машиниста (ручное управление) стрелку не взрезает — встаёт
         // перед ней: машинист сам держит скорость. Было: стоял на участке, замкнутом маршрутом (например, поезд принят
         // на путь, а маршрут ещё не разомкнут), — стрелка перекидывалась под ним, и он проезжал стрелку не по ходу.
         // Взрез — только при отказе тормозов.
-        if (IsManual(t) && !t.FaultBrakes) return null;
+        // [ИЗМЕНЕНО 17.12.2026, третья правка] По просьбе: программа не держит машиниста — решает он. Поехал на стрелку, стоящую не по
+        // ходу (с пошёрстного направления), — взрез, как в жизни: стрелка без контроля, звонок, ШН; машинисту — нарушение
+        // (DriverCutSwitch, Core/Driver.cs). Было: встаёт перед стрелкой («стрелка … стоит не по ходу — переведите её»).
+        // if (IsManual(t) && !t.FaultBrakes) return null;
         foreach (var sw in il.Switches.Values)
         {
             if (sw.MoveTimer > 0 || sw.Clamp.Length > 0 || sw.Cut) continue;
@@ -773,6 +780,7 @@ public class TrainSim
             if (s2?.Section == null || s2.OffRails || s2.ManualOnly || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
             il.CutSwitch(sw, t);
             cutBy[t] = sw;
+            if (IsManual(t) && !t.FaultBrakes) DriverCutSwitch?.Invoke(t, sw);   // [ДОБАВЛЕНО 17.12.2026, третья правка]
             return next(head, t.Dir);
         }
         return null;
