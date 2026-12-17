@@ -608,11 +608,12 @@ class RailSchemePanel : Panel
         {
             var head = t.Head;
             if (head == null) continue;
-            var piece = G.Pieces.FirstOrDefault(p => p.SectionId == head.Id && (p.SwitchId == null || p.StraightBranch))
-                        ?? G.Pieces.FirstOrDefault(p => p.SectionId == head.Id);
-            if (piece == null) continue;           // поезд на другом экране
+            // [ИЗМЕНЕНО 17.12.2026] ярлык едет по всему пути поезда через участок (TrainPath), без скачков на стыках; было — по
+            // одному куску участка (на стрелочных — по прямой ветке, даже когда поезд шёл по отклонению) и в пределах 10…90 % его длины
+            var path = TrainPath(t, head);
+            if (path == null) continue;           // поезд на другом экране
             // [ИЗМЕНЕНО 11.12.2026] ярлык — там, где голова поезда на участке (TrainSim.Progress): едет от входа к выходу; было — посередине
-            var mid = AlongPiece(piece.Pts, t.Dir, ModelHost.Model.Trains.Progress(t));
+            var mid = AlongPath(path, ModelHost.Model.Trains.Progress(t));
             // [ИЗМЕНЕНО 20.10.2026] маневровый состав — с буквой «М» и другим цветом
             string txt = t.NoLoco ? $"ваг. {t.Consist.Count}{(t.Consist.Any(w => w.Shoe) ? " Б" : "")}"   // [ДОБАВЛЕНО 23.10.2026, этап 7] вагоны без локомотива
                                   : $"{(t.Shunting ? "М " : "")}№{t.Number} {(t.Dir == Dir.Right ? "→" : "←")}";
@@ -647,16 +648,85 @@ class RailSchemePanel : Panel
         }
     }
 
-    /// <summary>[ДОБАВЛЕНО 11.12.2026] Точка на ломаной участка: f = 0 — у входа, 1 — у выхода по ходу dir (вправо — от левого
-    /// конца). Ярлык не выходит за участок: от 10 до 90 % длины.</summary>
-    static PointF AlongPiece(PointF[] pts, Dir dir, double f)
+    // [ИЗМЕНЕНО 17.12.2026] Путь ярлыка через участок. Было (11.12.2026): один кусок участка (первый прямой) и 10…90 % его длины —
+    // на стрелочном участке ярлык ехал по прямой ветке, хотя поезд шёл по отклонению, на участке из нескольких кусков — только по
+    // первому, а на стыке участков перескакивал (90 % одного → 10 % другого). Теперь: куски участка, по которым поезд реально идёт
+    // (простые и ветки стрелок по их положению), связываются в одну ломаную от входа (стык с участком позади поезда) к выходу,
+    // и ярлык идёт по ней от 0 до 100 % — конец одного участка совпадает с началом следующего.
+    static double Dist(PointF a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Ломаная, по которой голова поезда идёт через участок head (по ходу поезда); null — участка нет на этой схеме.</summary>
+    PointF[] TrainPath(VirtualTrain t, TrackSection head)
     {
-        if (pts.Length == 0) return PointF.Empty;
-        var p = pts[0].X <= pts[^1].X == (dir == Dir.Right) ? pts : pts.Reverse().ToArray();
+        var all = G.Pieces.Where(p => p.SectionId == head.Id && p.Pts.Length >= 2).ToList();
+        if (all.Count == 0) return null;
+        // куски, по которым идёт поезд: простые и ветки стрелок, на которые стрелка переведена (как на схеме — ShownPlus)
+        var act = all.Where(p => p.SwitchId == null || !IL.Switches.TryGetValue(p.SwitchId, out var sw) || sw.ShownPlus == p.StraightBranch).ToList();
+        if (act.Count == 0) act = all;
+        int sgn = t.Dir == Dir.Right ? 1 : -1;
+        static PointF[] Ends(TrackPiece p) => new[] { p.Pts[0], p.Pts[^1] };
+        List<PointF> EndsOf(TrackSection s) => s == null ? new() : G.Pieces.Where(p => p.SectionId == s.Id && p.Pts.Length >= 2).SelectMany(Ends).ToList();
+        const double JointTol = 14;   // стык участков: концы совпадают или рядом (место под изолирующий стык)
+        const double LinkTol = 2;     // куски одного участка стыкуются точно
+
+        // участок позади поезда (откуда въехал) и впереди (куда поедет — TrainSim.Peek): путь — от стыка с первым к стыку со вторым
+        var behindEnds = EndsOf(t.Cells.FirstOrDefault(c => c != head));
+        TrackSection ahead = null;
+        try { ahead = ModelHost.Model.Trains.Peek(head, t.Dir)?.Section; } catch { }
+        var aheadEnds = ahead == head ? new List<PointF>() : EndsOf(ahead);
+
+        // вход: конец куска у стыка с участком позади; участка позади нет (поезд поставили на этот участок, пришёл с другого
+        // экрана) — любой свободный конец (не стыкуется с другим куском участка), подходящий выберет перебор ниже
+        var ends = act.SelectMany(Ends).ToList();
+        double BehindDist(PointF e) => behindEnds.Count == 0 ? double.MaxValue : behindEnds.Min(q => Dist(e, q));
+        var starts = ends.Where(e => BehindDist(e) < JointTol).OrderBy(BehindDist).Take(1).ToList();
+        if (starts.Count == 0) starts = ends.Where(e => ends.Count(o => Dist(o, e) < LinkTol) == 1).ToList();
+        if (starts.Count == 0) starts = ends;
+
+        // перебор путей по стыкующимся кускам по ходу (кусков у участка — единицы). Куски за ветками, на которые стрелка не
+        // переведена (в схемах «Станции по схеме» продолжение отклонения — простые куски того же участка), не стыкуются и в путь
+        // не попадают. Подпись пути в разрыве линии («——▶ 3П ◀——») — разрыв только на рисунке, кусок цельный.
+        // Лучший путь: кончается у участка впереди, меньше веток «на отклонение», дальше уходит по ходу.
+        PointF[] best = null;
+        (int ahead, int div, double span) bestKey = (-1, 0, double.MinValue);
+        int budget = 2000;
+        void Walk(PointF start, List<PointF> pts, HashSet<TrackPiece> used, int div)
+        {
+            if (--budget < 0) return;
+            var cur = pts[^1];
+            bool more = false;
+            foreach (var p in act)
+            {
+                if (used.Contains(p)) continue;
+                double da = Dist(p.Pts[0], cur), db = Dist(p.Pts[^1], cur);
+                if (Math.Min(da, db) >= LinkTol) continue;
+                bool rev = db < da;
+                var far = rev ? p.Pts[0] : p.Pts[^1];
+                if ((far.X - cur.X) * sgn < -1) continue;   // назад, против хода
+                more = true;
+                var next = new List<PointF>(pts);
+                foreach (var q in rev ? p.Pts.Reverse() : p.Pts)
+                    if (Dist(q, next[^1]) > 0.01) next.Add(q);
+                used.Add(p);
+                Walk(start, next, used, div + (p.SwitchId != null && !p.StraightBranch ? 1 : 0));
+                used.Remove(p);
+            }
+            if (more || pts.Count < 2) return;
+            var key = (aheadEnds.Any(q => Dist(q, cur) < JointTol) ? 1 : 0, -div, (double)(cur.X - start.X) * sgn);
+            if (key.CompareTo(bestKey) > 0) { bestKey = key; best = pts.ToArray(); }
+        }
+        foreach (var s in starts) Walk(s, new List<PointF> { s }, new HashSet<TrackPiece>(), 0);
+        return best ?? act[0].Pts;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Точка на ломаной: f = 0 — первая точка, 1 — последняя (по длине).</summary>
+    static PointF AlongPath(PointF[] p, double f)
+    {
+        if (p.Length == 0) return PointF.Empty;
         double total = 0;
         for (int i = 0; i + 1 < p.Length; i++) total += Dist(p[i], p[i + 1]);
         if (total <= 0) return p[0];
-        double want = total * (0.1 + 0.8 * Math.Clamp(f, 0, 1));
+        double want = total * Math.Clamp(f, 0, 1);
         for (int i = 0; i + 1 < p.Length; i++)
         {
             double d = Dist(p[i], p[i + 1]);
@@ -668,7 +738,6 @@ class RailSchemePanel : Panel
             want -= d;
         }
         return p[^1];
-        static double Dist(PointF a, PointF b) => Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Y - b.Y) * (a.Y - b.Y));
     }
 
     void DrawDirection(Graphics g, DirectionGeom d)

@@ -168,7 +168,9 @@ public class TrainSim
     // сохраняется (было — сбрасывался в 0, и поезд «возвращался» к началу участка). Не проехал дальше — стоит у конца участка (EndAt).
     // Положение рисует схема станции (SchemePanel.cs) — его же видят ДНЦ и «Машинист»: они показывают кадры схемы станции.
     /// <summary>Сколько Timer на весь участок у этого поезда.</summary>
-    public double StepLen(VirtualTrain t) => IsManual(t) ? DriverStepSeconds : StepSeconds * (SpeedFactor?.Invoke(t) ?? 1);
+    public double StepLen(VirtualTrain t) => IsManual(t) ? DriverStepSeconds : StepSeconds;   // [ИЗМЕНЕНО 17.12.2026] было StepSeconds * SpeedFactor — см. Tick
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Во сколько раз медленнее идёт поезд по сигналам (предупреждения, Core/Radio.cs), не меньше 0,01.</summary>
+    double Slow(VirtualTrain t) => Math.Max(0.01, SpeedFactor?.Invoke(t) ?? 1);
     /// <summary>Где голова поезда на своём участке: 0 — въехала, 1 — у выходного конца (по направлению движения).</summary>
     public double Progress(VirtualTrain t)
     {
@@ -497,13 +499,15 @@ public class TrainSim
             {
                 // [ИЗМЕНЕНО 11.12.2026] на стоянку встаёт посередине пути (доезжает до середины участка), было t.Timer = 0
                 double half = StepLen(t) / 2;
-                if (!t.AtEnd && t.Timer < half) t.Timer = Math.Min(t.Timer + dt, half);
+                if (!t.AtEnd && t.Timer < half) t.Timer = Math.Min(t.Timer + dt / Slow(t), half);
                 Wait(t, hold);
                 continue;
             }
-            t.Timer += dt;
+            // [ИЗМЕНЕНО 17.12.2026] Timer — пройденная часть участка (в секундах хода без предупреждения), как у машиниста: смена
+            // скорости на ходу не двигает ярлык поезда назад/вперёд. Было: Timer += dt и порог StepSeconds * SpeedFactor
+            t.Timer += dt / Slow(t);
             // 1e-6 — от накопления погрешности 0.1+0.1+…; [ИЗМЕНЕНО 23.10.2026, этап 4] предупреждения — медленнее
-            if (t.Timer + 1e-6 < StepSeconds * (SpeedFactor?.Invoke(t) ?? 1)) continue;
+            if (t.Timer + 1e-6 < StepSeconds) continue;
             t.Timer = 0;
             var head0 = t.Head;
             Advance(t);
