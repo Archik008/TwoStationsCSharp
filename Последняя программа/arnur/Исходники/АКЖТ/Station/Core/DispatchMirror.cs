@@ -536,16 +536,20 @@ public class DispatchMirror
     /// <summary>Направление какого-нибудь общего перегона сейчас не совпадает с соседом.</summary>
     bool DirectionMismatch => lines.Any(sl => PeerLine(sl) is { } pl && pl.dir != sl.Line.Current);
 
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Соседних станций нет (программы по схеме): на сервере — только для ДНЦ.</summary>
+    bool NoPeer => PeerId == "none";
+
     /// <summary>Строка для верхней панели окна.</summary>
     public string StatusText =>
         !DispatchLink.Enabled ? "Связь: выключена"
         : !DispatchLink.IsConnected ? "Связь: нет сервера"
+        : NoPeer ? "Связь: сервер на связи"   // [ДОБАВЛЕНО 14.12.2026] соседей нет — станция нужна только ДНЦ
         : mode != Mode.Remote ? $"Связь: сервер есть, {PeerName} нет"
         : DirectionMismatch ? $"Связь: {PeerName} на связи, направление НЕ совпадает"
         : $"Связь: {PeerName} на связи";
 
     /// <summary>0 — выключена (серый), 1 — проблема (красный), 2 — всё хорошо (зелёный).</summary>
-    public int StatusLevel => !DispatchLink.Enabled ? 0 : mode == Mode.Remote && !DirectionMismatch ? 2 : 1;
+    public int StatusLevel => !DispatchLink.Enabled ? 0 : NoPeer ? (DispatchLink.IsConnected ? 2 : 1) : mode == Mode.Remote && !DirectionMismatch ? 2 : 1;
 }
 
 /// <summary>[ДОБАВЛЕНО 12.10.2026] Вопрос дежурному: дать согласие соседней станции на смену направления?

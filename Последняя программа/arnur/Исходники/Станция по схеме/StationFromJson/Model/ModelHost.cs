@@ -27,7 +27,7 @@ public static class ModelHost
 
     /// <summary>Папка настроек этой программы на ПК: язык, режим интерфейса, последняя открытая схема.</summary>
     public static readonly string SettingsDir = Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "StationScheme");
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), FixedStation.SettingsFolder);
 
     static System.Windows.Forms.Timer timer;
     static double blinkAcc, fastBlinkAcc;
@@ -43,7 +43,7 @@ public static class ModelHost
         il.Log += (m, k) => Log?.Invoke(m, k);
         il.Changed += () => dirty = true;
 
-        DispatchLink.StationId = "scheme";
+        DispatchLink.StationId = FixedStation.Id ?? "scheme";   // [ИЗМЕНЕНО 14.12.2026] у программы одной станции — своё имя на сервере
         DispatchLink.StationName = Model.Layout.View.Title;
         DispatchLink.SettingsFile = Path.Combine(SettingsDir, "server.txt");
         Ui.UiSettings.Load();     // режим интерфейса и панели (интерфейс.txt рядом с server.txt)

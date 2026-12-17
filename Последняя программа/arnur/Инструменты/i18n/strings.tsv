@@ -4098,3 +4098,6 @@ COM-порт платы Arduino с пультом (скорость порта �
 Реверс в нейтрали — тяги нет: переведите реверс вперёд или назад	Реверс бейтарапта — тарту жоқ: реверсті алға немесе артқа ауыстырыңыз	Reverser in neutral — no traction: move the reverser forward or back
 Стоп: тяга снята — выбег до остановки (быстрее — 1 ТП или 2 ТП)	Тоқта: тарту алынды — тоқтағанша инерциямен жүру (жылдамырақ — 1 ТП немесе 2 ТП)	Stop: traction off — coasting to a stop (faster — 1 ТП or 2 ТП)
 Стоп: тяга снята	Тоқта: тарту алынды	Stop: traction off
+Связь: сервер на связи	Байланыс: сервер байланыста	Connection: server online
+Связь с ДНЦ идёт через сервер PromServer (запущен на любом ПК в сети).\nАдрес сервера написан в его окне, например 192.168.8.8 или ws://192.168.8.8:8090/ws.	ДНЦ-мен байланыс PromServer сервері арқылы жүреді (желідегі кез келген ДК-де іске қосылған).\nСервер мекенжайы оның терезесінде жазылған, мысалы 192.168.8.8 немесе ws://192.168.8.8:8090/ws.	The link with ДНЦ goes through the PromServer server (running on any PC in the network).\nThe server address is shown in its window, e.g. 192.168.8.8 or ws://192.168.8.8:8090/ws.
+Связь с ДНЦ — кнопка «Связь…» вверху: адрес сервера PromServer.	ДНЦ-мен байланыс — жоғарыдағы «Байланыс…» батырмасы: PromServer серверінің мекенжайы.	Link with ДНЦ: the “Connection…” button at the top, PromServer server address.

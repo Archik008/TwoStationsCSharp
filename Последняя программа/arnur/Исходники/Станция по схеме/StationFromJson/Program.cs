@@ -24,7 +24,8 @@ static class Program
         LangUi.Install();
         SchemeStyle.Load();
 
-        string path = args.FirstOrDefault(File.Exists) ?? LoadLast() ?? AskFile(null);
+        string path = FixedStation.On ? FixedStation.File          // [ДОБАВЛЕНО 14.12.2026] программа одной станции — только своя схема
+                                      : args.FirstOrDefault(File.Exists) ?? LoadLast() ?? AskFile(null);
         while (true)
         {
             if (path == null) return;                                // выбор схемы отменён
@@ -39,6 +40,7 @@ static class Program
             {
                 MessageBox.Show(L.T("Не удалось построить станцию по схеме") + $"\n{path}\n\n{L.T(ex.Message)}",
                     L.T("Станция по схеме"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (FixedStation.On) return;
                 path = AskFile(null);
             }
         }

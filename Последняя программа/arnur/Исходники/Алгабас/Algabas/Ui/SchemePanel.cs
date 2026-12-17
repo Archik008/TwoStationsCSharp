@@ -1092,7 +1092,7 @@ class RailSchemePanel : Panel
         if (selected != null && selected != s)
             tc = targetSigs.Contains(s) ? (Blink ? TargetColor : Color.White) : Dimmed;   // [23.11.2026] мигает зелёным (было светло-жёлтым)
         // [ИЗМЕНЕНО 03.12.2026] погашенный проходной — тусклый, но не когда он конец набираемого маршрута: тогда мигает, как все
-        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark && !(selected != null && targetSigs.Contains(s))) tc = Dimmed;
+        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark && s.Lamps.Length > 1 /* [14.12.2026] заградительный погашен всегда — имя не тускнеет */ && !(selected != null && targetSigs.Contains(s))) tc = Dimmed;
         using var tb = new SolidBrush(tc);
         var font = SigFont(s);
         if (selected != null && s.Kind == SignalKind.Automatic && targetSigs.Contains(s)) font = fSig;   // [ДОБАВЛЕНО 03.12.2026] конец маршрута — как у выходных

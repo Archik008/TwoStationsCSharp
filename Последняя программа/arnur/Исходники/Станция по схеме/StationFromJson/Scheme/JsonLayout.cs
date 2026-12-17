@@ -49,6 +49,8 @@ public class JsonLayout
     static readonly string[] L_EXIT_MAIN = { "yellow", "green", "red", "yellow1", "white" };
     static readonly string[] L_SHUNT_RED = { "white", "red" };
     static readonly string[] L_BLOCK = { "yellow", "green", "red" };
+    // [ДОБАВЛЕНО 14.12.2026] заградительный: одна красная, нормально не горит
+    static readonly string[] L_BARRIER = { "red" };
     static readonly string[] L_NEIGHBOR = { "yellow", "red", "yellow1", "white" };
     // [ДОБАВЛЕНО 13.11.2026] горочный Г и повторитель ПГ: от мачты лунно-белый, зелёный, красный, жёлтый (РУ-30-80 листы 46, 47;
     // caredenis.ru урок 14 — сверху жёлтый, красный, зелёный, лунно-белый); ПГ на пути парка приёма — синий вместо красного (лист 46)
@@ -114,6 +116,8 @@ public class JsonLayout
         string bare = Regex.Replace(Name, @"^(станция|ст\.)\s*", "", RegexOptions.IgnoreCase);
         View.Title = $"Станция {bare}";
         View.Caption = $"Ст. {bare}";
+        // [ДОБАВЛЕНО 14.12.2026] схема одного перегона (без станции) — «Перегон …», а не «Станция Перегон …»
+        if (bare.StartsWith("Перегон", StringComparison.OrdinalIgnoreCase)) View.Title = View.Caption = bare;
         // [ДОБАВЛЕНО 12.11.2026] большая станция не сжимается мельче, чем у Алгабаса на обычном экране (≈0,6) — прокручивается
         View.MinScale = 0.6f;
 
@@ -309,6 +313,9 @@ public class JsonLayout
                 case "shunt": kind = SignalKind.Controlled; lamps = L_SHUNT; break;
                 case "block": kind = SignalKind.Automatic; lamps = L_BLOCK; break;
                 case "other": kind = SignalKind.Neighbor; lamps = L_NEIGHBOR; break;
+                // [ДОБАВЛЕНО 14.12.2026] заградительный — показан погашенным; погашенный сигнального значения не имеет:
+                // поезда его не замечают (нет в sigsOnTile), направление перегона он не задаёт
+                case "barrier": kind = SignalKind.Automatic; lamps = L_BARRIER; break;
                 case "hump": kind = SignalKind.Controlled; lamps = L_HUMP; break;             // [ДОБАВЛЕНО 13.11.2026]
                 case "humprep": kind = SignalKind.Automatic; lamps = TC.SecType(St, e.Tile.Sec) == "path" ? L_HUMP_PARK : L_HUMP; break;
                 default:
@@ -342,6 +349,7 @@ public class JsonLayout
             if (e.Sig.Kind == "humprep") s.Indicator = true;
             if (e.Sig.Kind == "entry") View.InviteSignals.Add(s);
             sigByRef[RefKey(e.Ref)] = s;
+            if (e.Sig.Kind == "barrier") { s.IsActive = () => false; sigs.Add((e, s)); continue; }   // [14.12.2026]
             if (!sigsOnTile.TryGetValue(e.Key, out var list)) sigsOnTile[e.Key] = list = new List<RailSignal>();
             list.Add(s);
             tileOfSig[s] = e.Key;
@@ -541,7 +549,7 @@ public class JsonLayout
         else if (off > 0) Notes.Add($"Автомаршрутов выключено в настройке: {off}.");
         if (replaced > 0) Notes.Add($"Автомаршрутов заменено своими: {replaced}.");
         if (skipped > 0) Notes.Add($"Маршрутов от непереносимых светофоров пропущено: {skipped}.");
-        if (View.Routes.Count == 0) Notes.Add("Маршрутов не найдено — проверьте в редакторе светофоры и типы участков («путь», «перегон»).");
+        if (View.Routes.Count == 0 && sigs.Any(x => x.s.Kind == SignalKind.Controlled)) Notes.Add("Маршрутов не найдено — проверьте в редакторе светофоры и типы участков («путь», «перегон»).");
     }
 
     // =================================================================
@@ -575,15 +583,18 @@ public class JsonLayout
             var dirs = new HashSet<Dir>();
             foreach (var r in View.Routes.Where(r => !r.Shunting && r.ExitSection != null && compSecs.Contains(r.ExitSection))) dirs.Add(r.Start.Dir);
             foreach (var (e, s) in sigs)
-                if (compSecs.Contains(SecOfTile(e.Key)) && ((s.Kind == SignalKind.Automatic && e.Sig.Kind != "humprep") || e.Sig.Kind == "entry")) dirs.Add(s.Dir);
+                if (compSecs.Contains(SecOfTile(e.Key)) && ((s.Kind == SignalKind.Automatic && e.Sig.Kind is not ("humprep" or "barrier")) || e.Sig.Kind is "entry" or "other")) dirs.Add(s.Dir);
+            // [ИЗМЕНЕНО 14.12.2026] + чужой (входной соседней станции): по схеме одного перегона на неправильный путь въезжают к НД / ЧД соседа
             if (dirs.Count < 2) continue;      // путь перегона только в одну сторону (двухпутный) — направление не меняется
 
             var ordered = comp.OrderBy(n => tilesOf[n].Min(k => TC.Parse(k).X)).ToList();
+            var ls = ordered.Select(n => Set.Lines.GetValueOrDefault(n)).FirstOrDefault(x => x != null);   // [ДОБАВЛЕНО 14.12.2026]
             var line = new DirectionLine
             {
                 Id = Unique("ОП" + (Lines.Count + 1)),
-                Title = "Перегон " + string.Join(" – ", ordered),
-                Current = Dir.Right,
+                Title = !string.IsNullOrWhiteSpace(ls?.Title) ? ls.Title.Trim() : "Перегон " + string.Join(" – ", ordered),
+                // [ИЗМЕНЕНО 14.12.2026] направление при запуске — из настройки (lines), нет — вправо, как было
+                Current = ls?.Dir == "L" ? Dir.Left : Dir.Right,
                 // на пульте: «→ чётное» / «← нечётное»; [ИЗМЕНЕНО 11.11.2026] какое направление чётное — из схемы (Station.Even)
                 RightName = Ed.Numbering.EvenRight(St) ? "чётное" : "нечётное",
                 LeftName = Ed.Numbering.EvenRight(St) ? "нечётное" : "чётное",
@@ -616,7 +627,7 @@ public class JsonLayout
     {
         foreach (var (e, s) in sigs)
         {
-            if (s.Kind != SignalKind.Automatic || e.Sig.Kind == "humprep") continue;   // повторитель горочного — не проходной
+            if (s.Kind != SignalKind.Automatic || e.Sig.Kind is "humprep" or "barrier") continue;   // повторитель горочного — не проходной
             var from = SecOfTile(e.Key);
             var step = Step(from, s.Dir, live: false);
             s.Protects = step?.Section;
@@ -643,26 +654,27 @@ public class JsonLayout
     // =================================================================
     //  ПЕРЕЕЗДЫ
     // =================================================================
-    readonly List<(LevelCrossing c, string key)> crossings = new();
+    readonly List<(LevelCrossing c, List<string> keys)> crossings = new();
 
     void BuildCrossings()
     {
         int n = 0;
-        foreach (var (k, t) in St.Tiles.OrderBy(p => TC.Parse(p.Key).X))
+        // [ИЗМЕНЕНО 14.12.2026] клетки переезда одна под другой (двухпутный перегон) — один переезд через все эти пути
+        foreach (var grp in St.Tiles.Where(p => p.Value.T == "crossing").Select(p => p.Key)
+                              .GroupBy(k => TC.Parse(k).X).OrderBy(g => g.Key))
         {
-            if (t.T != "crossing") continue;
-            var sec = SecOfTile(k);
+            var keys = grp.OrderBy(k => TC.Parse(k).Y).ToList();
+            var over = keys.Select(SecOfTile).Where(s => s != null).Distinct().ToList();
             var c = new LevelCrossing
             {
                 Id = Unique("ПЕР" + ++n),
-                Title = sec != null ? $"Переезд (участок {sec.Label})" : "Переезд",
-                ShouldClose = () => sec != null && sec.Occupied,   // закрыт, пока поезд на переезде
+                Title = over.Count > 0 ? $"Переезд (участок {string.Join(", ", over.Select(s => s.Label))})" : "Переезд",
+                ShouldClose = () => over.Any(s => s.Occupied),   // закрыт, пока поезд на переезде
             };
-            if (sec != null)
-                foreach (var r in View.Routes.Where(r => r.Sections.Contains(sec))) c.Routes.Add(r);
+            foreach (var r in View.Routes.Where(r => r.Sections.Any(over.Contains))) c.Routes.Add(r);
             IL.Crossings.Add(c);
             View.Crossings.Add(c);
-            crossings.Add((c, k));
+            crossings.Add((c, keys));
         }
     }
 
@@ -750,6 +762,10 @@ public class JsonLayout
         if (live && step?.Section != null && TypeOf(step.Section) == "line" && TypeOf(s) != "line" && s.LockedBy is not { Shunting: false }
             && !IL.ActiveRoutes.Any(r => !r.Shunting && r.ExitSection == step.Section && r.Start.At == s))
             step.ManualOnly = true;   // [ИЗМЕНЕНО 08.12.2026, девятая правка] машинист в ручном режиме выезжает (было — null для всех)
+        // [ДОБАВЛЕНО 14.12.2026] маневровый приехал на участок между светофорами, а дальше — путь приёма, и светофора на границе
+        // нет (Бурундай: М6П → 4АП): без заданного маршрута на путь не заезжает, стоит
+        if (live && step?.Section != null && step.Signal == null && TypeOf(s) == "plain" && TypeOf(step.Section) == "path" && step.Section.LockedBy == null)
+            step.ManualOnly = true;
         return step;
     }
 
@@ -923,20 +939,24 @@ public class JsonLayout
         }
 
         // переезды
-        foreach (var (c, k) in crossings)
+        foreach (var (c, keys) in crossings)
         {
-            var p = Ctr(k);
-            g.Crossings.Add(new CrossingGeom { Crossing = c, X = p.X, Y1 = p.Y, Y2 = p.Y });
+            var p = Ctr(keys[0]);
+            g.Crossings.Add(new CrossingGeom { Crossing = c, X = p.X, Y1 = p.Y, Y2 = Ctr(keys[^1]).Y });
         }
 
         // направление однопутного перегона: стрелка и подпись под его путём — ниже всех клеток и надписей над этим местом
-        foreach (var line in Lines)
+        // [ИЗМЕНЕНО 14.12.2026] двухпутный: подписи в том же порядке, что пути, — верхний путь первым
+        foreach (var line in Lines.OrderBy(l => l.Sections.SelectMany(s => tilesOf[s.Label]).Min(k => TC.Parse(k).Y)))
         {
             var pts = line.Sections.SelectMany(s => tilesOf[s.Label]).Select(Ctr).ToList();
             float x1 = pts.Min(p => p.X), x2 = pts.Max(p => p.X);
             float low = St.Tiles.Keys.Concat(St.Texts.Keys).Select(k => Ctr(k))
                           .Where(p => p.X >= x1 - CX && p.X <= x2 + CX).Max(p => p.Y);
+            if (g.Crossings.Any(c => c.X >= x1 - CX && c.X <= x2 + CX)) low += 24;   // [14.12.2026] под подписью «Переезд»
             float arrowY = low + 52, textY = low + 76;
+            // [ДОБАВЛЕНО 14.12.2026] двухпутный перегон: у второго пути та же подпись на том же месте — ставим ниже
+            while (g.Directions.Any(o => Math.Abs(o.ArrowY - arrowY) < 40 && o.ArrowX1 < x2 && o.ArrowX2 > x1)) { arrowY += 48; textY += 48; }
             g.Directions.Add(new DirectionGeom
             {
                 Line = line, Pos = new PointF((x1 + x2) / 2, textY), ArrowX1 = x1 + 10, ArrowX2 = Math.Max(x1 + 60, x2 - 10), ArrowY = arrowY,

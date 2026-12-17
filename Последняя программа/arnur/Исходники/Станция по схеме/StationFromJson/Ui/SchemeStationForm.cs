@@ -16,9 +16,12 @@ class SchemeStationForm : StationForm
     {
         IsMainWindow = true;
         var lay = ModelHost.Model.Layout;
-        var b = AddTopButton("Схема…", OpenOther);
-        b.BackColor = Color.FromArgb(60, 110, 160);
-        new ToolTip().SetToolTip(b, "Открыть другую станцию: файл .station.json из редактора станций");
+        if (!FixedStation.On)   // [ИЗМЕНЕНО 14.12.2026] у программы одной станции схема своя — другую не открывают
+        {
+            var b = AddTopButton("Схема…", OpenOther);
+            b.BackColor = Color.FromArgb(60, 110, 160);
+            new ToolTip().SetToolTip(b, "Открыть другую станцию: файл .station.json из редактора станций");
+        }
         // [ДОБАВЛЕНО 13.11.2026] свои маршруты (n1 → n2), автомаршруты, светофоры, стрелки, времена — файл рядом со схемой
         var bs = AddTopButton("Настройка…", OpenSettings);
         bs.BackColor = Color.FromArgb(60, 110, 160);
@@ -33,6 +36,13 @@ class SchemeStationForm : StationForm
         AddLog(L.F("Участков: {0}, стрелок: {1}, светофоров: {2}, маршрутов: поездных {3}, маневровых {4}",
             lay.View.Sections.Count, lay.View.Switches.Count, IL.Signals.Count, lay.TrainRoutes, lay.ShuntRoutes), LogKind.Info);
         foreach (var n in lay.Notes) AddLog(n, LogKind.Aux);
+        if (FixedStation.On)
+        {
+            // [ДОБАВЛЕНО 14.12.2026] адрес сервера запоминается (кнопка «Связь…»), как у АКЖТ и Алгабаса: станцию видит ДНЦ
+            AddLog("Связь с ДНЦ — кнопка «Связь…» вверху: адрес сервера PromServer.", LogKind.Aux);
+            DispatchLink.StartFromSettings();
+            return;
+        }
         AddLog("Макет Arduino и связь с соседними станциями для схем из файла пока не подключаются — всё работает на экране.", LogKind.Aux);
         // [ДОБАВЛЕНО 26.11.2026] программу запустил пускатель «Студент» (ключи --server, --room) — сразу на связь с преподавателем
         DispatchLink.StartFromCommandLine();
@@ -41,7 +51,7 @@ class SchemeStationForm : StationForm
     SchemeSettingsForm settings;
 
     /// <summary>Версия «Станции по схеме» — как в журнале изменений CHANGES.md.</summary>
-    const string Version = "2.13";
+    const string Version = "2.30";
 
     /// <summary>[ДОБАВЛЕНО 23.11.2026] Окно с вкладками «О программе» и «О разработчиках».</summary>
     void ShowAbout()

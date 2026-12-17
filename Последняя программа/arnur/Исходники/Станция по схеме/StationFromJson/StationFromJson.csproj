@@ -17,37 +17,7 @@
     <ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
   </PropertyGroup>
 
-  <ItemGroup>
-    <PackageReference Include="System.IO.Ports" Version="8.0.0" />
-  </ItemGroup>
-
-  <ItemGroup>
-    <!-- общие файлы станций (как у Алгабаса) -->
-    <Compile Include="..\..\Алгабас\Algabas\Core\*.cs" Link="Shared\Core\%(Filename)%(Extension)" />
-    <Compile Include="..\..\Алгабас\Algabas\Ui\*.cs" Link="Shared\Ui\%(Filename)%(Extension)" />
-    <Compile Include="..\..\Алгабас\Algabas\Ai\*.cs" Exclude="..\..\Алгабас\Algabas\Ai\AiProfile.cs" Link="Shared\Ai\%(Filename)%(Extension)" />
-    <!-- чтение схемы: формат и автопоиск маршрутов редактора станций -->
-    <Compile Include="..\..\Редактор_05_11\StationEditor\Model\*.cs" Link="Editor\%(Filename)%(Extension)" />
-    <!-- [ДОБАВЛЕНО 24.11.2026] сортировочная горка (файл с "kind": "yard"): модель и окно «Сортировочной» — тоже ссылками -->
-    <Compile Include="..\..\Сортировочная\Sortirovka\Yard\*.cs" Link="Yard\%(Filename)%(Extension)" />
-    <Compile Include="..\..\Сортировочная\Sortirovka\Ui\YardForm.cs" Link="Yard\YardForm.cs" />
-    <Compile Include="..\..\Сортировочная\Sortirovka\Ui\YardView.cs" Link="Yard\YardView.cs" />
-    <!-- словари перевода интерфейса — те же, что у Алгабаса -->
-    <EmbeddedResource Include="..\..\Алгабас\Algabas\Lang\Strings.kk.json" Link="Lang\Strings.kk.json" LogicalName="Strings.kk.json" WithCulture="false" />
-    <EmbeddedResource Include="..\..\Алгабас\Algabas\Lang\Strings.en.json" Link="Lang\Strings.en.json" LogicalName="Strings.en.json" WithCulture="false" />
-  </ItemGroup>
-
-  <!-- [ДОБАВЛЕНО 24.11.2026] исходники программы внутри exe: ИИ-помощник (Gemini) читает подходящие куски кода (Ai\AiCode.cs).
-       Только для чтения; на работу программы не влияет. -->
-  <Target Name="EmbedSourcesForAi" BeforeTargets="PrepareForBuild">
-    <ItemGroup>
-      <EmbeddedResource Include="@(Compile)" Condition="'%(Compile.Link)' == ''" LogicalName="aisrc/%(Compile.Identity)" WithCulture="false" />
-      <EmbeddedResource Include="@(Compile)" Condition="'%(Compile.Link)' != ''" LogicalName="aisrc/%(Compile.Link)" WithCulture="false" />
-    </ItemGroup>
-  </Target>
-
-  <!-- [ДОБАВЛЕНО 26.11.2026] окно «Разработчики» — общее для всех программ -->
-  <ItemGroup>
-    <Compile Include="..\..\Общее\DevelopersForm.cs" Link="Shared\DevelopersForm.cs" />
-  </ItemGroup>
+  <!-- [ИЗМЕНЕНО 14.12.2026] общие файлы — в Общие_файлы.props: по ним же собираются программы одной станции
+       (Исходники\Бурундай, Исходники\Жингильды, Исходники\Перегон Жирен-Айгыр) -->
+  <Import Project="Общие_файлы.props" />
 </Project>
