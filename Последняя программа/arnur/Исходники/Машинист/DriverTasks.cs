@@ -107,7 +107,15 @@ public static class DriverTasks
         Changed?.Invoke();
     }
 
-    static string Norm(string s) => (s ?? "").Replace(" ", "").Trim().ToUpperInvariant();
+    /// <summary>Участок для сравнения: без пробелов и регистра; приписка « (А:4СП)» (так преподаватель различает одинаковые
+    /// названия на станции, а станция присылает машинисту просто «4СП») отбрасывается.</summary>
+    static string Norm(string s)
+    {
+        s = (s ?? "").Trim();
+        int i = s.IndexOf(" (");
+        if (i > 0 && s.EndsWith(")")) s = s[..i];
+        return s.Replace(" ", "").ToUpperInvariant();
+    }
 
     /// <summary>Проверить условия открытых заданий по своим локомотивам: (станция, номер, участок, вагонов, едет).</summary>
     public static void Check(IEnumerable<(string station, int n, string sec, int wagons, bool drive)> mine)

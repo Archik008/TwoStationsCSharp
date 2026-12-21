@@ -61,7 +61,7 @@ public static class DriverTasksTab
         ed.Controls.Add(Line(Lb("Станция:"), cbSt));
         ed.Controls.Add(Line(Lb("Приехать на участок / путь:"), cbSec));
         ed.Controls.Add(chkStop);
-        ed.Controls.Add(Line(Lb("Вагонов у локомотива не меньше (0 — не проверять):"), numWag));
+        ed.Controls.Add(Line(Lb("Вагонов не меньше (0 — не проверять):"), numWag));
         ed.Controls.Add(Line(Lb("Срок, минут (0 — без срока):"), numMin));
         ed.Controls.Add(lblGoal);
 
@@ -192,12 +192,14 @@ public static class DriverTasksTab
         }
 
         List<DriverTask> shown = new();
+        string shownSig = null;   // задания меняются на месте — сравниваем текст строк, а не сами задания
         void FillGrid()
         {
             var rows = DriverTasks.Issued.Where(t => !chkOpen.Checked || t.Open).OrderByDescending(t => t.Issued).Take(500).ToList();
             var sel = grid.SelectedRows.Cast<DataGridViewRow>().Select(r => shown.ElementAtOrDefault(r.Index)?.Id).ToHashSet();
-            string Sig(DriverTask t) => t.Id + t.State + t.StateText + t.Note;
-            if (rows.Count == shown.Count && rows.Select(Sig).SequenceEqual(shown.Select(Sig))) return;
+            string sig = string.Join("\n", rows.Select(t => t.Id + "|" + t.State + "|" + t.StateText + "|" + t.Note));
+            if (sig == shownSig) return;
+            shownSig = sig;
             int first = grid.FirstDisplayedScrollingRowIndex;
             shown = rows;
             grid.Rows.Clear();
@@ -278,7 +280,7 @@ public static class DriverTasksTab
         bOk.Click += (_, _) => { foreach (var t in Picked().Where(t => t.State != "done")) DriverTasks.SetState(t, "done", "засчитал преподаватель"); };
         bBad.Click += (_, _) => { foreach (var t in Picked().Where(t => t.State != "failed")) DriverTasks.SetState(t, "failed", "не засчитал преподаватель"); };
         bCancel.Click += (_, _) => { foreach (var t in Picked().Where(t => t.Open)) DriverTasks.SetState(t, "cancelled", ""); };
-        chkOpen.CheckedChanged += (_, _) => { shown = new(); FillGrid(); };
+        chkOpen.CheckedChanged += (_, _) => { shownSig = null; FillGrid(); };
 
         void Refresh()
         {
