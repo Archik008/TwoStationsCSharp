@@ -126,6 +126,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 03.12.2026] «Взять / Отпустить» — под списком (на мониторе схем), было — в управлении (в кабине)
         gList.Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
                          Btn("Отпустить", "d_release", "Отпустить локомотив — его сможет взять другой машинист")));
+        AddTasksUi();   // [ДОБАВЛЕНО 21.12.2026] задания преподавателя
         gSpeed.Controls.Add(gauge);
         // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
         gAls.FlowDirection = FlowDirection.LeftToRight;
@@ -141,6 +142,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] только надпись: тип выбирает ДСП. Было — переключатель «Маневровый / Поездной» (ModeBtn)
         gInfo.Controls.Add(new Label { Text = "Тип локомотива:", AutoSize = true, Margin = new Padding(3, 8, 3, 0) });
         gInfo.Controls.Add(lblType);   // [ДОБАВЛЕНО 03.12.2026, шестая правка] CKD6E / ТЭ33А и предельная скорость
+        gInfo.Controls.Add(lblTaskCab);   // [ДОБАВЛЕНО 21.12.2026] в кабине — текущее задание преподавателя
         tips.SetToolTip(lblType, "Тип локомотива выбирает дежурный по станции (ДСП): ПКМ по поезду на схеме станции");
         var bBack = Btn("◀ Назад", "d_move", "Ехать назад (от кабины) до «Стоп» или препятствия", ("dir", "back"));
         var bStop = Btn("■ Стоп", "d_move", "Остановиться", ("dir", "stop"));
@@ -203,7 +205,92 @@ public class DriverPanel : FlowLayoutPanel
     static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Части панели по порядку в левой панели окна (один монитор).</summary>
-    Control[] SideOrder => new Control[] { gHead, gList, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag
+    Control[] SideOrder => new Control[] { gHead, gList, gTask, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag; [ДОБАВЛЕНО 21.12.2026] gTask — задания
+
+    // ---------------- задания преподавателя  [ДОБАВЛЕНО 21.12.2026] ----------------
+    // Список заданий этого машиниста (DriverTasks.cs): выбрать — внизу текст, условие и срок; «✔ Выполнил» — для задания без
+    // условия (с условием программа проверяет сама). В кабине (gInfo) — первое невыполненное задание и сколько осталось.
+    readonly FlowLayoutPanel gTask = Group();
+    readonly ListBox lstTask = new() { Width = 262, Height = 76, IntegralHeight = false };
+    readonly Label lblTask = new() { AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 2, 3, 2) };
+    readonly Label lblTaskCab = new() { AutoSize = true, MaximumSize = new Size(262, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                                        ForeColor = Color.FromArgb(150, 80, 0), Margin = new Padding(3, 8, 3, 2) };
+    Button bTaskDone;
+    string tasksShown = "";
+    long tasksCheckedAt;
+
+    sealed class TaskRow(TaskItem t)
+    {
+        public readonly TaskItem T = t;
+        public override string ToString() => (T.Open ? "● " : T.State == "done" ? "✔ " : "✖ ") + T.Name + (T.Open && T.LeftNow >= 0 ? $" ({T.LeftText})" : "");
+    }
+
+    void AddTasksUi()
+    {
+        gTask.Controls.Add(new Label { Text = "Задания преподавателя:", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 10, 3, 2) });
+        gTask.Controls.Add(lstTask);
+        gTask.Controls.Add(lblTask);
+        bTaskDone = new Button { Text = "✔ Выполнил", AutoSize = true, Margin = new Padding(2), Enabled = false };
+        bTaskDone.Click += (_, _) =>
+        {
+            if ((lstTask.SelectedItem as TaskRow)?.T is not { Open: true } t) return;
+            var mine = All.FirstOrDefault(l => l.Driver == Net.Me);
+            DriverTasks.Report(t, mine == null ? "" : $"№{mine.N} на {mine.Sec}");
+            Msg("Отмечено: выполнено — ждите, что скажет преподаватель", true);
+        };
+        tips.SetToolTip(bTaskDone, "Задание выполнено — сообщить преподавателю (задания с условием программа проверяет сама)");
+        gTask.Controls.Add(bTaskDone);
+        lstTask.SelectedIndexChanged += (_, _) => ShowTask();
+        DriverTasks.Changed += ShowTasks;
+        DriverTasks.Arrived += t => { Msg(L.F("Новое задание: {0}", t.Name), true); System.Media.SystemSounds.Asterisk.Play(); };
+        Disposed += (_, _) => DriverTasks.Changed -= ShowTasks;
+        DriverTasks.Start();
+        ShowTasks();
+    }
+
+    /// <summary>Список заданий (и в кабине — первое невыполненное); раз в секунду из TickSpeed — срок.</summary>
+    void ShowTasks()
+    {
+        var rows = DriverTasks.List.OrderBy(t => t.Open ? 0 : 1).Select(t => new TaskRow(t)).ToList();
+        string sig = string.Join("\n", rows.Select(r => r.ToString() + r.T.StateText));
+        if (sig != tasksShown)
+        {
+            tasksShown = sig;
+            string selId = (lstTask.SelectedItem as TaskRow)?.T.Id;
+            lstTask.BeginUpdate();
+            lstTask.Items.Clear();
+            foreach (var r in rows) lstTask.Items.Add(r);
+            lstTask.SelectedItem = rows.FirstOrDefault(r => r.T.Id == selId) ?? rows.FirstOrDefault();
+            lstTask.EndUpdate();
+        }
+        gTask.Visible = rows.Count > 0;
+        var cur = DriverTasks.List.FirstOrDefault(t => t.Open);
+        lblTaskCab.Text = cur == null ? "" : L.F("Задание: {0}", cur.Name) + (cur.LeftNow >= 0 ? " · " + cur.LeftText : "");
+        lblTaskCab.Visible = cur != null;
+        ShowTask();
+    }
+
+    void ShowTask()
+    {
+        var t = (lstTask.SelectedItem as TaskRow)?.T;
+        bTaskDone.Enabled = t is { Open: true, Auto: false, Sent: false };
+        if (t == null) { lblTask.Text = ""; return; }
+        lblTask.Text = (t.Text.Length > 0 && t.Text != t.Name ? t.Text + "\n" : "") +
+                       L.F("Проверка: {0}", t.Goal()) + (t.Open && t.LeftNow >= 0 ? "\n" + t.LeftText : "") +
+                       "\n" + L.F("Состояние: {0}", t.StateText) + (t.Note.Length > 0 ? $" ({L.T(t.Note)})" : "");
+        lblTask.ForeColor = t.State switch { "done" => Color.DarkGreen, "failed" => Color.DarkRed, "cancelled" => Color.Gray, _ => SystemColors.ControlText };
+    }
+
+    /// <summary>Раз в секунду: условия заданий по своим локомотивам, оставшийся срок.</summary>
+    void TickTasks()
+    {
+        long now = Environment.TickCount64;
+        if (now - tasksCheckedAt < 1000) return;
+        tasksCheckedAt = now;
+        if (DriverTasks.List.Count == 0) return;
+        DriverTasks.Check(All.Where(l => l.Driver == Net.Me).Select(l => (l.Station, l.N, l.Sec, l.Consist.Count, l.Drive)));
+        ShowTasks();
+    }
 
     // [ДОБАВЛЕНО 03.12.2026, седьмая правка] ModeBtn (кнопки «Маневровый / Поездной») убран: тип выбирает ДСП
 
@@ -230,6 +317,7 @@ public class DriverPanel : FlowLayoutPanel
         gAls.FlowDirection = FlowDirection.TopDown;
         int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
         lblSel.MaximumSize = new Size(leftW, 0);
+        lblTaskCab.MaximumSize = new Size(leftW, 0);   // [ДОБАВЛЕНО 21.12.2026]
         lblMsg.MaximumSize = new Size(midW, 0);
         if (moveRow.Controls.Contains(slider) == false) moveRow.Controls.Add(slider);   // ползунок — справа от «Вперёд»
         slider.Margin = new Padding((int)(16 * k), (int)(2 * k), 0, 0);
@@ -297,6 +385,7 @@ public class DriverPanel : FlowLayoutPanel
     {
         ShowSound();   // [ДОБАВЛЕНО 08.12.2026, десятая правка] звук кончился сам / треск пульта — индикатор
         ShowEngine();  // [ДОБАВЛЕНО 17.12.2026] звук запуска кончился — «двигатель работает»
+        TickTasks();   // [ДОБАВЛЕНО 21.12.2026] задания преподавателя: условия и срок (раз в секунду)
         var l = Selected();
         EngineHold(l); // [ДОБАВЛЕНО 17.12.2026, вторая правка] двигатель заглушен, а свой локомотив едет — «стоп»
         float target = 0;

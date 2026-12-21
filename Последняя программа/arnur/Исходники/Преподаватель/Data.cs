@@ -287,6 +287,10 @@ public static class Db
         File.Move(p + ".tmp", p, true);
     }
 
+    // [ДОБАВЛЕНО 21.12.2026] задания машинистам (DriverTasks.cs) — свои файлы в той же папке
+    public static T ReadFile<T>(string name) where T : class => Read<T>(name);
+    public static void WriteFile(string name, object v) => Write(name, v);
+
     public static void SaveStudents() => Write("students.json", Students);
     public static void SaveLessons() => Write("lessons.json", Lessons);
     public static void SaveSettings() => Write("settings.json", Settings);
