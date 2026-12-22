@@ -50,7 +50,7 @@ public class SpeedSlider : Control
     }
 
     /// <summary>[ДОБАВЛЕНО 10.12.2026] Пульт с рычагами (инерция): ручка ползунка — к какой скорости тянет позиция контроллера
-    /// (подпись «цель»), Actual — скорость сейчас, закрашено до неё (и выше ручки — при торможении). false — как раньше («предел»).</summary>
+    /// (подпись «скорость», до 17.12.2026 — «цель»), Actual — скорость сейчас, закрашено до неё (и выше ручки — при торможении). false — как раньше («предел»).</summary>
     public bool TargetMode
     {
         get => targetMode;
@@ -196,7 +196,7 @@ public class SpeedSlider : Control
             using (var lab = new Font("Segoe UI", Math.Max(6f, h * 0.17f), FontStyle.Bold, GraphicsUnit.Pixel))
             using (var lb = new SolidBrush(Color.FromArgb(40, 110, 190)))
             {
-                var s = StationApp.Core.L.T(targetMode ? "цель" : "предел");   // [ДОБАВЛЕНО 10.12.2026]
+                var s = StationApp.Core.L.T(targetMode ? "скорость" : "предел");   // [ДОБАВЛЕНО 10.12.2026]; [ИЗМЕНЕНО 17.12.2026] было «цель»
                 var sz = g.MeasureString(s, lab);
                 g.DrawString(s, lab, lb, Math.Clamp(x - sz.Width / 2, tr.Left - kr, Width - sz.Width), -h * 0.03f);
             }

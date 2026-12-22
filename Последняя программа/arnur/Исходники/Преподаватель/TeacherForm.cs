@@ -66,6 +66,7 @@ public class TeacherForm : Form
         tabs.TabPages.Add(ReportsTab());
         tabs.TabPages.Add(ScheduleTab.Build(this, () => SaveLessons(lstLessons.SelectedItem as Lesson, save: false)));   // [ДОБАВЛЕНО 22.10.2026, этап 5]
         tabs.TabPages.Add(GidTab.Build(this));   // [ДОБАВЛЕНО 22.10.2026, этап 5]
+        tabs.TabPages.Add(DriverTasksTab.Build(this));   // [ДОБАВЛЕНО 21.12.2026] задания машинистам (свои)
         tabs.SelectedIndexChanged += (_, _) => { if (tabs.SelectedIndex == 3) FillReports(); };
         Controls.Add(tabs);
 

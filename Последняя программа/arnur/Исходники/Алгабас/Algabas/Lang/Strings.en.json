@@ -4067,5 +4067,15 @@
 "◀ Предыдущая": "◀ Previous",
 "◀ назад": "◀ back",
 "❚❚ Пауза": "❚❚ Pause",
-"🔊 Звук поезда": "🔊 Train sound"
+"🔊 Звук поезда": "🔊 Train sound",
+"скорость": "speed",
+"🔑 Запуск двигателя": "🔑 Start engine",
+"⏻ Заглушить двигатель": "⏻ Stop engine",
+"двигатель запускается…": "engine starting…",
+"двигатель работает": "engine running",
+"Двигатель запущен": "Engine started",
+"Двигатель заглушен": "Engine stopped",
+"Запуск / остановка двигателя": "Start / stop engine",
+"Двигатель не запущен — нажмите «🔑 Запуск двигателя»": "Engine not started — press «🔑 Start engine»",
+"двигатель запущен без звука": "engine started without sound"
 }

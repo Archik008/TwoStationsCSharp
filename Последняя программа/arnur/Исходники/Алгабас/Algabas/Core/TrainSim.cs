@@ -110,6 +110,8 @@ public class VirtualTrain
     /// причина и остаётся в Waiting, пока машинист снова не тронет. Было — сразу «ждёт машиниста», и машинист не
     /// видел, почему встал. "" — встал по «Стоп» (или едет).</summary>
     public string ManualWhy = "";
+    /// <summary>[ДОБАВЛЕНО 18.12.2026] Поезд по сигналам взрезал эту стрелку и встал на её секции — стоит, пока стрелку не восстановят (CutStop).</summary>
+    public RailSwitch CutHold;
     public Dir Cab;
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
     /// режиме его, как и локомотив, ведёт машинист.</summary>
@@ -269,6 +271,8 @@ public class TrainSim
     /// <summary>[ДОБАВЛЕНО 27.11.2026] Сколько подсекций занимает локомотив (окно «Параметры», Ui/UiSettings.cs).</summary>
     public int LocoSlots = 1;
     int counter;
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Номер поставленного поезда начинается с текущего года: 2026 → 2026001, 2026002…</summary>
+    static int YearBase => DateTime.Now.Year * 1000;
 
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Поезд уходит со схемы (на соседнюю станцию): поезд, участок, с которого
     /// уходит, шаг топологии. Связь диспетчеров передаёт такой поезд соседу.</summary>
@@ -279,6 +283,9 @@ public class TrainSim
     /// маневровому — не лунно-белый): программа его не держит — решает человек, а нарушение записывается (Core/Driver.cs).
     /// Аргументы: состав, светофор, почему встал бы.</summary>
     public event Action<VirtualTrain, RailSignal, string> DriverPassedAtDanger;
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, третья правка] Машинист в ручном режиме взрезал стрелку (поехал на неё, когда она стоит не по ходу):
+    /// программа не держит — решает человек, а нарушение записывается (Core/Driver.cs).</summary>
+    public event Action<VirtualTrain, RailSwitch> DriverCutSwitch;
     /// <summary>[ДОБАВЛЕНО 22.10.2026, этап 5] Почему поезд должен стоять (стоянка по расписанию, Core/Schedule.cs), null — может ехать.</summary>
     public Func<VirtualTrain, string> Hold;
 
@@ -335,8 +342,9 @@ public class TrainSim
             il.Say($"Нельзя поставить поезд: участок {at.Label} занят", LogKind.Refuse);
             return null;
         }
-        var t = new VirtualTrain { Number = ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed
+        var t = new VirtualTrain { Number = YearBase + ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed; [ИЗМЕНЕНО 17.12.2026] номер — с текущего года
         // чётные номера — чётное направление (→), нечётные — нечётное (←), как на ЖД
+        // [ДОБАВЛЕНО 17.12.2026] номер начинается с года: 2026002, 2026001, 2026004… (2026000 — чётное, чётность сохраняется)
         t.Cells.Add(at);
         at.TrainCount++;
         Trains.Add(t);
@@ -501,6 +509,15 @@ public class TrainSim
                 if (!t.Leaving && t.Head == before) { t.Drive = false; t.ManualWhy = t.Waiting; t.EndAt = t.Head; }   // препятствие — встал у конца участка; машинисту снова «Вперёд» / «Назад»
                 continue;
             }
+            if (t.CutHold != null && !t.Leaving)   // [ДОБАВЛЕНО 18.12.2026] встал после взреза — до восстановления стрелки
+            {
+                if (t.CutHold.Cut)
+                {
+                    Wait(t, $"стоит на {t.Head?.Label}: взрез стрелки {t.CutHold.Label} — ждёт, пока стрелку восстановят");
+                    continue;
+                }
+                t.CutHold = null;
+            }
             if (t.StopOrder && !t.Leaving)   // [ДОБАВЛЕНО 23.10.2026, этап 4] «Остановка» по радиосвязи
             {
                 Wait(t, $"стоит на {t.Head?.Label}: остановлен дежурным по радиосвязи");
@@ -554,7 +571,8 @@ public class TrainSim
         }
         var step = next(head, t.Dir);
         if (step is { ManualOnly: true } && !IsManual(t)) step = null;   // [ДОБАВЛЕНО 08.12.2026, девятая правка]
-        if (step == null && TryCut(t, head) is { } cut) step = cut;   // [ДОБАВЛЕНО 21.10.2026, этап 6] взрез
+        RailSwitch cutNow = null;   // [ДОБАВЛЕНО 18.12.2026] взрезал на этом шаге — встать на стрелочной секции (CutStop)
+        if (step == null && TryCut(t, head) is { } cut) { step = cut; cutNow = cutBy[t]; }   // [ДОБАВЛЕНО 21.10.2026, этап 6] взрез
         if (step == null)
         {
             Wait(t, $"стоит на {head.Label}: дальше хода нет (стрелка не по маршруту)");
@@ -583,7 +601,7 @@ public class TrainSim
         if (step.OffRails)
         {
             var wrong = WrongSwitch(head, t.Dir);
-            if (TryCut(t, head) is { } cut2) step = cut2;
+            if (TryCut(t, head) is { } cut2) { step = cut2; cutNow = cutBy[t]; }   // [ИЗМЕНЕНО 18.12.2026] + cutNow
             else
             {
                 Wait(t, wrong != null ? $"стоит на {head.Label}: стрелка {wrong.Label} стоит не по ходу — переведите её"
@@ -684,6 +702,20 @@ public class TrainSim
         il.ComputeAspects();   // автоблокировка реагирует сразу, как рельсовая цепь
         il.NotifyChanged();
         if (t.BackSteps > 0 && --t.BackSteps == 0) BackedUp?.Invoke(t);   // [ДОБАВЛЕНО 23.10.2026, этап 4] осаживание закончено
+        if (cutNow != null) CutStop(t, cutNow);   // [ДОБАВЛЕНО 18.12.2026]
+    }
+
+    /// <summary>[ДОБАВЛЕНО 18.12.2026] По просьбе: «при взрезе поезд останавливается на стрелочной секции». Взрезал стрелку и въехал на её
+    /// секцию — встаёт посередине секции. Машинист — до своей команды (снова «Вперёд» / «Назад»: решает он), поезд по сигналам —
+    /// пока стрелку не восстановят (CutHold, ШН). Было: ехал дальше, не останавливаясь.</summary>
+    void CutStop(VirtualTrain t, RailSwitch sw)
+    {
+        string why = $"стоит на {t.Head?.Label}: взрез стрелки {sw.Label} — остановка";
+        t.Timer = StepLen(t) / 2;
+        if (IsManual(t)) { t.Drive = false; t.ManualWhy = why; }
+        else t.CutHold = sw;
+        Wait(t, why);
+        il.Say($"Поезд №{t.Number} после взреза стрелки {sw.Label} остановился на {t.Head?.Label}", LogKind.Train);
     }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист): ближайший светофор впереди по ходу поезда —
@@ -757,12 +789,16 @@ public class TrainSim
     /// который едет по маршруту (участок замкнут) или не может остановиться (отказ тормозов); иначе поезд просто стоит.</summary>
     TrackStep TryCut(VirtualTrain t, TrackSection head)
     {
-        if (head.LockedBy == null && !t.FaultBrakes) return null;
+        // [ИЗМЕНЕНО 17.12.2026, третья правка] и у локомотива машиниста — всегда: ехать ли через стрелку не по ходу, решает он
+        if (head.LockedBy == null && !t.FaultBrakes && !IsManual(t)) return null;
         // [ДОБАВЛЕНО 03.12.2026, пятая правка] локомотив машиниста (ручное управление) стрелку не взрезает — встаёт
         // перед ней: машинист сам держит скорость. Было: стоял на участке, замкнутом маршрутом (например, поезд принят
         // на путь, а маршрут ещё не разомкнут), — стрелка перекидывалась под ним, и он проезжал стрелку не по ходу.
         // Взрез — только при отказе тормозов.
-        if (IsManual(t) && !t.FaultBrakes) return null;
+        // [ИЗМЕНЕНО 17.12.2026, третья правка] По просьбе: программа не держит машиниста — решает он. Поехал на стрелку, стоящую не по
+        // ходу (с пошёрстного направления), — взрез, как в жизни: стрелка без контроля, звонок, ШН; машинисту — нарушение
+        // (DriverCutSwitch, Core/Driver.cs). Было: встаёт перед стрелкой («стрелка … стоит не по ходу — переведите её»).
+        // if (IsManual(t) && !t.FaultBrakes) return null;
         foreach (var sw in il.Switches.Values)
         {
             if (sw.MoveTimer > 0 || sw.Clamp.Length > 0 || sw.Cut) continue;
@@ -772,6 +808,7 @@ public class TrainSim
             if (s2?.Section == null || s2.OffRails || s2.ManualOnly || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
             il.CutSwitch(sw, t);
             cutBy[t] = sw;
+            if (IsManual(t) && !t.FaultBrakes) DriverCutSwitch?.Invoke(t, sw);   // [ДОБАВЛЕНО 17.12.2026, третья правка]
             return next(head, t.Dir);
         }
         return null;

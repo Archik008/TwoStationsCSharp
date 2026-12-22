@@ -52,6 +52,11 @@ namespace DriverApp;
 //  (lblType: «Поездной ТЭ33А — до 120 км/ч»), было — переключатель «Маневровый / Поездной». Кнопок вагонов
 //  («+ грузовой», «+ пассажирский», «− вагон») нет — и на кнопках пульта тоже. Лента схем едет за выбранным
 //  локомотивом, когда он переходит на другой участок (Follow → DncForm.FollowTrain).
+//  [ДОБАВЛЕНО 17.12.2026] Кнопка «🔑 Запуск двигателя» (под прицепкой; на пульте — действие engine): звук запуска
+//  (EngineSound, «engine_sound=» в «пульт.txt», по умолчанию Звуки\звук_двигателя.wav), повторно — заглушить.
+//  [ИЗМЕНЕНО 17.12.2026, вторая правка] Без запущенного двигателя локомотив не едет: «Вперёд / Назад» (окно, энкодеры
+//  пульта) не уходят станции, у пульта с рычагами нет тяги; заглушили на ходу — «стоп» (с рычагами — выбег).
+//  Было: на движение не влиял.
 // =====================================================================
 
 public class DriverPanel : FlowLayoutPanel
@@ -121,6 +126,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 03.12.2026] «Взять / Отпустить» — под списком (на мониторе схем), было — в управлении (в кабине)
         gList.Controls.Add(Row(Btn("Взять", "d_take", "Взять локомотив: вести его будете вы (другие машинисты — нет)"),
                          Btn("Отпустить", "d_release", "Отпустить локомотив — его сможет взять другой машинист")));
+        AddTasksUi();   // [ДОБАВЛЕНО 21.12.2026] задания преподавателя
         gSpeed.Controls.Add(gauge);
         // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор
         gAls.FlowDirection = FlowDirection.LeftToRight;
@@ -136,6 +142,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] только надпись: тип выбирает ДСП. Было — переключатель «Маневровый / Поездной» (ModeBtn)
         gInfo.Controls.Add(new Label { Text = "Тип локомотива:", AutoSize = true, Margin = new Padding(3, 8, 3, 0) });
         gInfo.Controls.Add(lblType);   // [ДОБАВЛЕНО 03.12.2026, шестая правка] CKD6E / ТЭ33А и предельная скорость
+        gInfo.Controls.Add(lblTaskCab);   // [ДОБАВЛЕНО 21.12.2026] в кабине — текущее задание преподавателя
         tips.SetToolTip(lblType, "Тип локомотива выбирает дежурный по станции (ДСП): ПКМ по поезду на схеме станции");
         var bBack = Btn("◀ Назад", "d_move", "Ехать назад (от кабины) до «Стоп» или препятствия", ("dir", "back"));
         var bStop = Btn("■ Стоп", "d_move", "Остановиться", ("dir", "stop"));
@@ -169,6 +176,12 @@ public class DriverPanel : FlowLayoutPanel
         tips.SetToolTip(bUnc, "Отцепить вагоны: выбрать вагон, с которого отцепить (вагоны от локомотива по порядку)");
         needSel.Add(bUnc);
         gDrive.Controls.Add(Row(Btn("Прицепить", "d_couple", "Прицепиться к вагонам рядом или прицепить свои вагоны к поезду"), bUnc));
+        // [ДОБАВЛЕНО 17.12.2026] запуск двигателя: звук запуска (EngineSound), повторно — заглушить
+        bEngine = new Button { AutoSize = true, Margin = new Padding(2, 6, 2, 2), Font = new Font("Segoe UI", 10f, FontStyle.Bold) };
+        bEngine.Click += (_, _) => EngineToggle();
+        tips.SetToolTip(bEngine, "Запустить двигатель локомотива (звук запуска) или заглушить его.\nФайл звука — «engine_sound=» в «пульт.txt»");
+        ShowEngine();
+        gDrive.Controls.Add(bEngine);
         gDrive.Controls.Add(lblMsg);
         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] кнопки вагонов («+ грузовой», «+ пассажирский», «− вагон», группа gWag) убраны
         AddPultUi();   // [ДОБАВЛЕНО 02.12.2026]
@@ -178,7 +191,7 @@ public class DriverPanel : FlowLayoutPanel
         Cab.Panel = this;
 
         DispatchLink.EventReceived += OnEvent;
-        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); speedTimer.Dispose(); pult?.Dispose(); };
+        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); speedTimer.Dispose(); pult?.Dispose(); EngineSound.Stop(); };   // [ИЗМЕНЕНО 17.12.2026] + звук двигателя
         timer.Tick += (_, _) => Poll();
         timer.Start();
         Fill();
@@ -192,7 +205,92 @@ public class DriverPanel : FlowLayoutPanel
     static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Части панели по порядку в левой панели окна (один монитор).</summary>
-    Control[] SideOrder => new Control[] { gHead, gList, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag
+    Control[] SideOrder => new Control[] { gHead, gList, gTask, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag; [ДОБАВЛЕНО 21.12.2026] gTask — задания
+
+    // ---------------- задания преподавателя  [ДОБАВЛЕНО 21.12.2026] ----------------
+    // Список заданий этого машиниста (DriverTasks.cs): выбрать — внизу текст, условие и срок; «✔ Выполнил» — для задания без
+    // условия (с условием программа проверяет сама). В кабине (gInfo) — первое невыполненное задание и сколько осталось.
+    readonly FlowLayoutPanel gTask = Group();
+    readonly ListBox lstTask = new() { Width = 262, Height = 76, IntegralHeight = false };
+    readonly Label lblTask = new() { AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 2, 3, 2) };
+    readonly Label lblTaskCab = new() { AutoSize = true, MaximumSize = new Size(262, 0), Font = new Font("Segoe UI", 10f, FontStyle.Bold),
+                                        ForeColor = Color.FromArgb(150, 80, 0), Margin = new Padding(3, 8, 3, 2) };
+    Button bTaskDone;
+    string tasksShown = "";
+    long tasksCheckedAt;
+
+    sealed class TaskRow(TaskItem t)
+    {
+        public readonly TaskItem T = t;
+        public override string ToString() => (T.Open ? "● " : T.State == "done" ? "✔ " : "✖ ") + T.Name + (T.Open && T.LeftNow >= 0 ? $" ({T.LeftText})" : "");
+    }
+
+    void AddTasksUi()
+    {
+        gTask.Controls.Add(new Label { Text = "Задания преподавателя:", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 10, 3, 2) });
+        gTask.Controls.Add(lstTask);
+        gTask.Controls.Add(lblTask);
+        bTaskDone = new Button { Text = "✔ Выполнил", AutoSize = true, Margin = new Padding(2), Enabled = false };
+        bTaskDone.Click += (_, _) =>
+        {
+            if ((lstTask.SelectedItem as TaskRow)?.T is not { Open: true } t) return;
+            var mine = All.FirstOrDefault(l => l.Driver == Net.Me);
+            DriverTasks.Report(t, mine == null ? "" : $"№{mine.N} на {mine.Sec}");
+            Msg("Отмечено: выполнено — ждите, что скажет преподаватель", true);
+        };
+        tips.SetToolTip(bTaskDone, "Задание выполнено — сообщить преподавателю (задания с условием программа проверяет сама)");
+        gTask.Controls.Add(bTaskDone);
+        lstTask.SelectedIndexChanged += (_, _) => ShowTask();
+        DriverTasks.Changed += ShowTasks;
+        DriverTasks.Arrived += t => { Msg(L.F("Новое задание: {0}", t.Name), true); System.Media.SystemSounds.Asterisk.Play(); };
+        Disposed += (_, _) => DriverTasks.Changed -= ShowTasks;
+        DriverTasks.Start();
+        ShowTasks();
+    }
+
+    /// <summary>Список заданий (и в кабине — первое невыполненное); раз в секунду из TickSpeed — срок.</summary>
+    void ShowTasks()
+    {
+        var rows = DriverTasks.List.OrderBy(t => t.Open ? 0 : 1).Select(t => new TaskRow(t)).ToList();
+        string sig = string.Join("\n", rows.Select(r => r.ToString() + r.T.StateText));
+        if (sig != tasksShown)
+        {
+            tasksShown = sig;
+            string selId = (lstTask.SelectedItem as TaskRow)?.T.Id;
+            lstTask.BeginUpdate();
+            lstTask.Items.Clear();
+            foreach (var r in rows) lstTask.Items.Add(r);
+            lstTask.SelectedItem = rows.FirstOrDefault(r => r.T.Id == selId) ?? rows.FirstOrDefault();
+            lstTask.EndUpdate();
+        }
+        gTask.Visible = rows.Count > 0;
+        var cur = DriverTasks.List.FirstOrDefault(t => t.Open);
+        lblTaskCab.Text = cur == null ? "" : L.F("Задание: {0}", cur.Name) + (cur.LeftNow >= 0 ? " · " + cur.LeftText : "");
+        lblTaskCab.Visible = cur != null;
+        ShowTask();
+    }
+
+    void ShowTask()
+    {
+        var t = (lstTask.SelectedItem as TaskRow)?.T;
+        bTaskDone.Enabled = t is { Open: true, Auto: false, Sent: false };
+        if (t == null) { lblTask.Text = ""; return; }
+        lblTask.Text = (t.Text.Length > 0 && t.Text != t.Name ? t.Text + "\n" : "") +
+                       L.F("Проверка: {0}", t.Goal()) + (t.Open && t.LeftNow >= 0 ? "\n" + t.LeftText : "") +
+                       "\n" + L.F("Состояние: {0}", t.StateText) + (t.Note.Length > 0 ? $" ({L.T(t.Note)})" : "");
+        lblTask.ForeColor = t.State switch { "done" => Color.DarkGreen, "failed" => Color.DarkRed, "cancelled" => Color.Gray, _ => SystemColors.ControlText };
+    }
+
+    /// <summary>Раз в секунду: условия заданий по своим локомотивам, оставшийся срок.</summary>
+    void TickTasks()
+    {
+        long now = Environment.TickCount64;
+        if (now - tasksCheckedAt < 1000) return;
+        tasksCheckedAt = now;
+        if (DriverTasks.List.Count == 0) return;
+        DriverTasks.Check(All.Where(l => l.Driver == Net.Me).Select(l => (l.Station, l.N, l.Sec, l.Consist.Count, l.Drive)));
+        ShowTasks();
+    }
 
     // [ДОБАВЛЕНО 03.12.2026, седьмая правка] ModeBtn (кнопки «Маневровый / Поездной») убран: тип выбирает ДСП
 
@@ -219,6 +317,7 @@ public class DriverPanel : FlowLayoutPanel
         gAls.FlowDirection = FlowDirection.TopDown;
         int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
         lblSel.MaximumSize = new Size(leftW, 0);
+        lblTaskCab.MaximumSize = new Size(leftW, 0);   // [ДОБАВЛЕНО 21.12.2026]
         lblMsg.MaximumSize = new Size(midW, 0);
         if (moveRow.Controls.Contains(slider) == false) moveRow.Controls.Add(slider);   // ползунок — справа от «Вперёд»
         slider.Margin = new Padding((int)(16 * k), (int)(2 * k), 0, 0);
@@ -285,7 +384,10 @@ public class DriverPanel : FlowLayoutPanel
     void TickSpeed()
     {
         ShowSound();   // [ДОБАВЛЕНО 08.12.2026, десятая правка] звук кончился сам / треск пульта — индикатор
+        ShowEngine();  // [ДОБАВЛЕНО 17.12.2026] звук запуска кончился — «двигатель работает»
+        TickTasks();   // [ДОБАВЛЕНО 21.12.2026] задания преподавателя: условия и срок (раз в секунду)
         var l = Selected();
+        EngineHold(l); // [ДОБАВЛЕНО 17.12.2026, вторая правка] двигатель заглушен, а свой локомотив едет — «стоп»
         float target = 0;
         if (l != null && l.Drive)
         {
@@ -347,6 +449,12 @@ public class DriverPanel : FlowLayoutPanel
             // Тяга вернётся, когда контроллер побывает в 0. Быстрее встать — 1 ТП / 2 ТП. Было: скорость 0 сразу и «стоп» станции
             leverArmed = false;
             Msg(vDir != 0 ? "Стоп: тяга снята — выбег до остановки (быстрее — 1 ТП или 2 ТП)" : "Стоп: тяга снята", true);
+            return;
+        }
+        // [ДОБАВЛЕНО 17.12.2026, вторая правка] двигатель заглушен — локомотив не едет («Стоп» — можно всегда)
+        if (!engineOn && kind == "d_move" && args.FirstOrDefault(a => a.k == "dir").v is string ed && ed != "stop")
+        {
+            Msg(EngineOffText, false);
             return;
         }
         var d = new Dictionary<string, object> { ["kind"] = kind, ["train"] = l.N, ["tag"] = "d" + (++seq) };
@@ -525,6 +633,7 @@ public class DriverPanel : FlowLayoutPanel
         ["couple"] = "Прицепить", ["uncouple"] = "Отцепить последний вагон",
         ["take"] = "Взять / Отпустить", ["stop"] = "Стоп", ["none"] = "—",
         ["sound"] = "Звук поезда",   // [ДОБАВЛЕНО 07.12.2026]
+        ["engine"] = "Запуск / остановка двигателя",   // [ДОБАВЛЕНО 17.12.2026]
     };
     // [ДОБАВЛЕНО 07.12.2026] под пульт с тремя кнопками: BTN1 — прицепить, BTN2 — отцепить, BTN3 — звук поезда
     readonly string[] btnAction = { "couple", "uncouple", "sound", "none", "none" };
@@ -582,6 +691,12 @@ public class DriverPanel : FlowLayoutPanel
     bool encHave;
     int revPos;
     string soundPath = TrainSound.DefaultPath;   // [ДОБАВЛЕНО 07.12.2026] «sound=» в «пульт.txt»
+    // [ДОБАВЛЕНО 17.12.2026] двигатель: кнопка «🔑 Запуск двигателя», запущен ли, что на кнопке сейчас, файл звука («engine_sound=»)
+    Button bEngine;
+    bool engineOn;
+    string engineShown;
+    string enginePath = EngineSound.DefaultPath;
+    long engineStopSentAt;   // [ДОБАВЛЕНО 17.12.2026, вторая правка] когда последний раз слали «стоп» из-за заглушенного двигателя
     // [ДОБАВЛЕНО 07.12.2026] раскладка кнопок в «пульт.txt»: 2 — под пульт с энкодерами (BTN3 — звук). Файл без «layout=2»
     // (прошлые раскладки) — кнопки по умолчанию, порт и pot= сохраняются
     const int PultLayout = 2;
@@ -640,6 +755,7 @@ public class DriverPanel : FlowLayoutPanel
                 if (k == "port") savedPort = v;
                 else if (k == "pot" && v is "1" or "2") potNo = v[0] - '0';   // [ИЗМЕНЕНО 03.12.2026, девятая правка]
                 else if (k == "sound" && v.Length > 0) soundPath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 07.12.2026]
+                else if (k == "engine_sound" && v.Length > 0) enginePath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 17.12.2026]
                 // [ИЗМЕНЕНО 07.12.2026, третья правка] с какой секунды звучать: auto — тихое начало отрезается само
                 else if (k == "sound_from")
                     TrainSound.From = double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float,
@@ -678,6 +794,8 @@ public class DriverPanel : FlowLayoutPanel
                 "sound=" + (soundPath.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(AppContext.BaseDirectory, soundPath) : soundPath),
                 "# [ИЗМЕНЕНО 07.12.2026, третья правка] с какой секунды файла звучать: auto — тихое начало отрезается само, число — с этой секунды (например 0.6)",
                 "sound_from=" + (TrainSound.From >= 0 ? TrainSound.From.ToString(System.Globalization.CultureInfo.InvariantCulture) : "auto"),
+                "# [ДОБАВЛЕНО 17.12.2026] звук запуска двигателя (кнопка «Запуск двигателя» в окне, на пульте — действие engine): wav или mp3",
+                "engine_sound=" + (enginePath.StartsWith(AppContext.BaseDirectory, StringComparison.OrdinalIgnoreCase) ? Path.GetRelativePath(AppContext.BaseDirectory, enginePath) : enginePath),
                 "# [ДОБАВЛЕНО 07.12.2026] раскладка кнопок (2 — пульт с энкодерами: BTN1 B1, BTN2 B2, BTN3 B3); не менять",
                 "layout=" + PultLayout,
                 "# [ДОБАВЛЕНО 10.12.2026] пульт с рычагами (скетч DriverPultPot): инерция, км/ч в секунду — разгон, выбег (нейтраль), торможение 1 ТП и 2 ТП",
@@ -948,7 +1066,7 @@ public class DriverPanel : FlowLayoutPanel
         }
         int max = MaxOf(l);
         bool against = lRev != 0 && vDir != 0 && vDir != lRev;
-        bool traction = leverArmed && lPos > 0 && lRev != 0 && !against;
+        bool traction = engineOn && leverArmed && lPos > 0 && lRev != 0 && !against;   // [ИЗМЕНЕНО 17.12.2026, вторая правка] + двигатель запущен (заглушили на ходу — выбег)
         double target = traction ? max * posPct[Math.Clamp(lPos, 1, 3) - 1] / 100.0 : 0;
         double heavy = 1 + 0.08 * l.Consist.Count;   // с вагонами разгон медленнее
         double v = vKmh;
@@ -995,6 +1113,7 @@ public class DriverPanel : FlowLayoutPanel
         // [ИЗМЕНЕНО 10.12.2026, третья правка] ручка — по позиции контроллера всегда (было: цель тяги — при реверсе в 0, без «через 0» стояла на 0, будто ползунок не работает)
         ShowLeverSlider(max);
         // почему тяги нет — строкой пульта (OnLever)
+        if (leverWhy.Length == 0 && lPos > 0 && !engineOn) leverWhy = EngineOffText;   // [ДОБАВЛЕНО 17.12.2026, вторая правка]
         if (leverWhy.Length == 0 && lPos > 0 && leverArmed && lRev == 0) leverWhy = "Реверс в нейтрали — тяги нет: переведите реверс вперёд или назад";
     }
 
@@ -1037,6 +1156,60 @@ public class DriverPanel : FlowLayoutPanel
         else { bSound.BackColor = SystemColors.Control; bSound.UseVisualStyleBackColor = true; }
     }
 
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] «🔑 Запуск двигателя»: заглушен — запустить (звук запуска один раз целиком),
+    /// запущен — заглушить (звук сразу стихает).</summary>
+    void EngineToggle()
+    {
+        if (engineOn)
+        {
+            engineOn = false;
+            EngineSound.Stop();
+            Msg("Двигатель заглушен", true);
+            engineStopSentAt = 0;
+            EngineHold(Selected());   // [ДОБАВЛЕНО 17.12.2026, вторая правка] ехал — встаёт (с пультом-рычагами — выбегом, TickLever)
+        }
+        else
+        {
+            engineOn = true;
+            // [ИЗМЕНЕНО 17.12.2026, вторая правка] нет файла звука — двигатель всё равно запущен (без звука), иначе ехать было бы нельзя
+            if (EngineSound.Start(enginePath) is { } why) Msg(L.T(why) + " — " + L.T("двигатель запущен без звука"), false);
+            else Msg("Двигатель запущен", true);
+            // [ДОБАВЛЕНО 17.12.2026, вторая правка] реверсор пульта с энкодерами уже вперёд / назад — ход сразу (без двигателя не ушёл)
+            if (pult != null && !LeverOn && revPos != 0 && Selected() is { Drive: false }) Send("d_move", ("dir", revPos > 0 ? "fwd" : "back"));
+        }
+        ShowEngine();
+    }
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, вторая правка] Что сказать, когда хотят ехать с заглушенным двигателем.</summary>
+    const string EngineOffText = "Двигатель не запущен — нажмите «🔑 Запуск двигателя»";
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026, вторая правка] Двигатель заглушен, а свой локомотив едет (заглушили на ходу, ехал ещё до
+    /// запуска программы) — станции «стоп», не чаще раза в 1,5 с. С пультом-рычагами не нужно: там без двигателя нет тяги
+    /// и локомотив встаёт выбегом (TickLever).</summary>
+    void EngineHold(Loco l)
+    {
+        if (engineOn || LeverOn || l == null || !l.Drive || l.Driver != Net.Me) return;
+        long now = Environment.TickCount64;
+        if (now - engineStopSentAt < 1500) return;
+        engineStopSentAt = now;
+        Send("d_move", ("dir", "stop"));
+    }
+
+    /// <summary>[ДОБАВЛЕНО 17.12.2026] Кнопка двигателя: заглушен — «🔑 Запуск двигателя»; запущен — зелёная,
+    /// «⏻ Заглушить двигатель» и «запускается…» (пока звучит запуск) или «работает».</summary>
+    void ShowEngine()
+    {
+        if (bEngine == null) return;
+        string text = engineOn
+            ? L.T("⏻ Заглушить двигатель") + "\n" + L.T(EngineSound.Playing ? "двигатель запускается…" : "двигатель работает")
+            : L.T("🔑 Запуск двигателя");
+        if (text == engineShown) return;
+        engineShown = text;
+        bEngine.Text = text;
+        if (engineOn) { bEngine.UseVisualStyleBackColor = false; bEngine.BackColor = Color.FromArgb(120, 200, 120); }
+        else { bEngine.BackColor = SystemColors.Control; bEngine.UseVisualStyleBackColor = true; }
+    }
+
     /// <summary>[ДОБАВЛЕНО 03.12.2026, третья правка] Пульт даёт скорость. [ИЗМЕНЕНО 03.12.2026, девятая правка] — ручка POT1 или POT2 (potNo).</summary>
     bool PotOn => pult != null && potHave;
 
@@ -1065,6 +1238,7 @@ public class DriverPanel : FlowLayoutPanel
     void PultButton(string action)
     {
         if (action == "sound") { SoundStart(); return; }   // [ИЗМЕНЕНО 07.12.2026, вторая правка] до отпускания   // [ДОБАВЛЕНО 07.12.2026] звук — и без выбранного локомотива
+        if (action == "engine") { EngineToggle(); return; }   // [ДОБАВЛЕНО 17.12.2026]
         if (Selected() is not { } l) { Msg("Выберите локомотив в списке", false); return; }
         switch (action)
         {
