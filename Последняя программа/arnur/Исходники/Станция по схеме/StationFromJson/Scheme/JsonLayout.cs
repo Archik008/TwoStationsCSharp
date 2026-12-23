@@ -30,7 +30,7 @@ namespace StationApp.Scheme;
 //  Клетка редактора — 40 проектных единиц (у Алгабаса пути через 120 — то есть через 3 клетки).
 // =====================================================================
 
-public class JsonLayout
+public class JsonLayout : ILinkLayout
 {
     // [ИЗМЕНЕНО 11.11.2026] масштаб — как у АКЖТ и Алгабаса (было: клетка 40×40, всё стояло слишком тесно).
     // По горизонтали клетка 70: светофоры через 2 клетки (Ч и М2) — через ~140 единиц, как у Алгабаса (680 и 815),
@@ -79,6 +79,11 @@ public class JsonLayout
     readonly List<(Ed.SignalEntry e, RailSignal s)> sigs = new();
     readonly HashSet<string> ids = new();
     public readonly List<DirectionLine> Lines = new();
+    // [ДОБАВЛЕНО 22.12.2026] для связи с соседями (Model/NeighborLinks.cs)
+    public Interlocking Il => IL;
+    public NeighborSetting Neighbors => Set.Neighbors;
+    public IReadOnlyList<DirectionLine> LinkLines => Lines;
+    public List<string> LinkNotes => Notes;
     readonly Dictionary<TrackSection, DirectionLine> lineOf = new();
     int minX, minY, maxX, maxY;
 
@@ -683,6 +688,38 @@ public class JsonLayout
     // =================================================================
     public TrackStep Next(TrackSection s, Dir d) => Step(s, d, live: true);
 
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Блок-участок от края схемы внутрь: участки до первого светофора для этого хода и сам светофор.</summary>
+    public (List<TrackSection> block, RailSignal first) BlockFromEdge(TrackSection edge, Dir inward)
+    {
+        var block = new List<TrackSection> { edge };
+        for (int i = 0; i < 60; i++)
+        {
+            var step = Step(block[^1], inward, live: false);
+            if (step?.Signal != null) return (block, step.Signal);
+            if (step?.Section == null || block.Contains(step.Section)) break;
+            block.Add(step.Section);
+        }
+        return (block, null);
+    }
+
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Последний проходной или чужой светофор перед краем схемы по ходу outward; null — нет.</summary>
+    public RailSignal LastBeforeEdge(TrackSection edge, Dir outward)
+    {
+        foreach (var (e, s) in sigs)
+        {
+            if (s.Dir != outward || e.Sig.Kind is not ("block" or "other")) continue;
+            var cur = SecOfTile(e.Key);
+            for (int i = 0; i < 60 && cur != null; i++)
+            {
+                var step = Step(cur, outward, live: false);
+                if (step == null || (step.Signal != null && step.Signal != s)) break;
+                if (step.Exit) { if (cur == edge) return s; break; }
+                cur = step.Section;
+            }
+        }
+        return null;
+    }
+
     TrackStep Step(TrackSection s, Dir d, bool live)
     {
         if (s == null || !tilesOf.TryGetValue(s.Label, out var keys)) return null;
@@ -714,6 +751,7 @@ public class JsonLayout
 
         void Walk(string key, string outSide)
         {
+            string before = null;   // предыдущая клетка участка
             for (int guard = 0; guard < 400; guard++)
             {
                 var nb = TC.NeighborOf(St, key, outSide);
@@ -727,7 +765,9 @@ public class JsonLayout
                     // («со станционного пути — всегда через маневровый светофор» у Алгабаса)
                     // [ИЗМЕНЕНО 03.12.2026] со светофором — шаг «не по рельсам» (OffRails): поезд стоит у светофора, но
                     // проехать его не по рельсам нельзя (машинист в ручном режиме светофоры не смотрит)
-                    var sig = SignalOn(key, d);
+                    // [ИЗМЕНЕНО 22.12.2026] участок кончается поворотом, а светофор стоит на прямой перед ним (Казыбек Бек: Ч5, Ч8,
+                    // Ч10, Ч14, Ч18) — он и ограждает границу. Было: поезд его не видел и уезжал с пути без маршрута
+                    var sig = SignalOn(key, d) ?? (before != null && St.Tiles[key].T == "curve" ? SignalOn(before, d) : null);
                     bool rails = PassesThrough(nb.Key, nb.InSide, nsec);
                     if (sig == null && !rails) return;
                     cands.Add(new TrackStep { Section = nsec, Dir = d, Signal = sig, OffRails = !rails });
@@ -737,6 +777,7 @@ public class JsonLayout
                 if (nb.Tile.T == "buffer") { cands.Add(new TrackStep { Buffer = true, Dir = d }); return; }
                 var outs = TC.Through(nb.Tile, nb.InSide).Where(o => Ok(nb.Key, nb.Tile, o.Need)).ToList();
                 if (outs.Count == 0) return;                              // стрелка стоит не так (взрез) — дальше нельзя
+                before = key;
                 key = nb.Key;
                 outSide = outs[0].Out;
             }
@@ -815,6 +856,8 @@ public class JsonLayout
         g.AutoLabels = true;    // [ДОБАВЛЕНО 23.11.2026] подписи не налезают на пути, огни и друг на друга (SchemePanel.PlaceLabels)
         g.DesignW = X(maxX) + 2 * CX;
         g.DesignH = Y(maxY) + 2 * CY;
+        g.JoinLeft = Set.Neighbors?.Left?.Trim() ?? "";
+        g.JoinRight = Set.Neighbors?.Right?.Trim() ?? "";
         int pieceN = 0;
         string Pid() => "e" + ++pieceN;
         string Sid(Ed.Tile t) => secs.TryGetValue(t.Sec ?? "", out var s) ? s.Id : "";
@@ -852,7 +895,20 @@ public class JsonLayout
             }
             else if (t.T == "exit")
             {
-                AddTp(k, g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(Pt(k, TC.Opp[v.Ends[0]]))), v.Ends[0], null, false);   // путь уходит за край схемы
+                // путь уходит за край схемы
+                // [ИЗМЕНЕНО 22.12.2026] у края схемы другой путь кончается дальше (Казыбек Бек: ветка на Сорбулак длиннее главных) —
+                // этот тянем до того же края, иначе у ДНЦ он не доходил до соседней станции. Концы путей — для стыковки у ДНЦ
+                var end = Pt(k, TC.Opp[v.Ends[0]]);
+                var (ex, ey) = TC.Parse(k);
+                bool right = end.X > Pt(k, v.Ends[0]).X;
+                var rim = St.Tiles.Where(p => p.Value.T == "exit" && TC.VariantOf(p.Value).Ends[0] == v.Ends[0]).Select(p => TC.Parse(p.Key).X).ToList();
+                int far = right ? rim.Max() : rim.Min();
+                // наклонный чужой путь поперёк — пересечение в разных уровнях, не мешает; что-то вдоль этой строки — не тянем
+                bool free = !St.Tiles.Any(p => TC.Parse(p.Key) is var (px, py) && py == ey && (right ? px > ex : px < ex) &&
+                                               !(p.Value.T == "straight" && p.Value.V != 0));
+                if (far != ex && free) end.X = right ? X(far) + CX : X(far);
+                AddTp(k, g.Piece(Pid(), Sid(t), T(Pt(k, v.Ends[0])), T(end)), v.Ends[0], null, false);
+                g.Edges.Add((right ? "R" : "L", end.X, end.Y));
             }
             else
             {

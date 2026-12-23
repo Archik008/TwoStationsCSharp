@@ -849,6 +849,7 @@ public partial class Interlocking   // [ИЗМЕНЕНО 21.10.2026] втора�
         switch (s.Kind)
         {
             case SignalKind.Neighbor:
+                if (s.Beyond?.Invoke() is { } nb) return nb.occupied ? Aspect.Red : Aspect.Yellow;   // [ДОБАВЛЕНО 22.12.2026]
                 return s.NeighborOpen ? Aspect.Yellow : Aspect.Red;
 
             case SignalKind.Automatic:
@@ -856,8 +857,11 @@ public partial class Interlocking   // [ИЗМЕНЕНО 21.10.2026] втора�
                 if (s.IsActive != null && !s.IsActive()) return Aspect.Dark;
                 if (s.FaultClosed) return Aspect.Red;          // [ДОБАВЛЕНО 20.10.2026, этап 3] неисправность
                 if (s.Protects != null && s.Protects.Occupied) return Aspect.Red;
-                if (s.Next == null) return Aspect.Yellow;
-                var n = s.Next.Aspect;
+                // [ИЗМЕНЕНО 22.12.2026] за краем схемы — соседняя станция (Beyond)
+                var beyond = s.Next == null ? s.Beyond?.Invoke() : null;
+                if (beyond?.occupied == true) return Aspect.Red;
+                if (s.Next == null && beyond?.next == null) return Aspect.Yellow;
+                var n = s.Next?.Aspect ?? beyond.Value.next.Value;
                 if (AspectInfo.IsRestrictive(n)) return Aspect.Yellow;
                 // [ДОБАВЛЕНО 23.11.2026] Инструкция РК п. 27: впереди входной с полосой (до 80 / 120 км/ч) — зелёный мигающий
                 if (n == Aspect.GreenBlinkYellow && s.Has("green")) return Aspect.GreenBlink;

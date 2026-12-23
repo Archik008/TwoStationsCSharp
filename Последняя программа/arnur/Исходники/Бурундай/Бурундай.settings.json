@@ -39,5 +39,14 @@
       "dir": "R",
       "title": "Алматы 1, путь II"
     }
+  },
+  "neighbors": {
+    "left": "aksenger",
+    "leftName": "Аксенгер",
+    "leftTracks": {
+      "I": "5БУ",
+      "II": "3ДБУ"
+    },
+    "trainNumbers": 500
   }
 }

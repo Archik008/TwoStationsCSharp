@@ -1,0 +1,40 @@
+{
+  "format": "station-scheme-settings",
+  "lines": {
+    "IЧГП": {
+      "dir": "L",
+      "title": "Жирен-Айгыр, путь I"
+    },
+    "IIЧГП": {
+      "dir": "R",
+      "title": "Жирен-Айгыр, путь II"
+    },
+    "IНГП": {
+      "dir": "L",
+      "title": "Жингильды, путь I"
+    },
+    "IIНГП": {
+      "dir": "R",
+      "title": "Жингильды, путь II"
+    },
+    "IНСГП": {
+      "dir": "R",
+      "title": "Сорбулак"
+    }
+  },
+  "neighbors": {
+    "left": "zhiren-aigyr",
+    "leftName": "Жирен-Айгыр",
+    "leftTracks": {
+      "I": "9БУ",
+      "II": "2БУ"
+    },
+    "right": "zhingildy",
+    "rightName": "Жингильды",
+    "rightTracks": {
+      "I": "1БУ",
+      "II": "10БУ"
+    },
+    "trainNumbers": 200
+  }
+}

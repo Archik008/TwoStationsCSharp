@@ -40,6 +40,11 @@ class SchemeStationForm : StationForm
         {
             // [ДОБАВЛЕНО 14.12.2026] адрес сервера запоминается (кнопка «Связь…»), как у АКЖТ и Алгабаса: станцию видит ДНЦ
             AddLog("Связь с ДНЦ — кнопка «Связь…» вверху: адрес сервера PromServer.", LogKind.Aux);
+            // [ДОБАВЛЕНО 22.12.2026] запрос соседа сменить направление — окном; на схеме одного перегона дежурного нет — согласие сразу
+            if (ModelHost.Dispatch.HasPeers && IL.Routes.Count > 0)
+                ModelHost.Dispatch.AskConsent = r => DirectionConsentDialog.Ask(this, r);
+            if (ModelHost.Dispatch.HasPeers)
+                AddLog(L.F("Соседние станции: {0} — поезда переходят к ним, когда они на связи с тем же сервером.", ModelHost.Dispatch.PeerName), LogKind.Aux);
             DispatchLink.StartFromSettings();
             return;
         }
@@ -51,7 +56,7 @@ class SchemeStationForm : StationForm
     SchemeSettingsForm settings;
 
     /// <summary>Версия «Станции по схеме» — как в журнале изменений CHANGES.md.</summary>
-    const string Version = "2.38";
+    const string Version = "2.42";
 
     /// <summary>[ДОБАВЛЕНО 23.11.2026] Окно с вкладками «О программе» и «О разработчиках».</summary>
     void ShowAbout()

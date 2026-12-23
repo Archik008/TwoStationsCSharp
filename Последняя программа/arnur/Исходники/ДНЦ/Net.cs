@@ -21,6 +21,9 @@ public class SchemeInfo
     /// <summary>Схемы одной программы в общей системе координат (АКЖТ и пост): ключ группы и порядок слева направо.</summary>
     public string Lvl = "";
     public int LvlPos;
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Концы путей у левого (L) и правого (R) края схемы и соседние станции (имена на сервере).</summary>
+    public readonly List<(string side, float x, float y)> Edges = new();
+    public string NbL = "", NbR = "";
 }
 
 public record SharedPiece(string N, float X1, float Y1, float X2, float Y2);
@@ -229,9 +232,9 @@ public static class Net
         Send(a.Station, new { kind = "t_consent", id = a.Id, ok, reason });
         Say($"«{Get(a.Station)?.Title}»: {(ok ? "согласие дано" : "отказ")} — {a.Title}");
     }
-    /// <summary>Кусок схемы name по X от x0 до x1 (единицы чертежа) в масштабе k пикселей на единицу.</summary>
-    public static void RequestScheme(string id, string name, float k, float x0, float x1, string tag) =>
-        Send(id, new { kind = "t_scheme", name, k, x0, x1, tag });
+    /// <summary>Кусок схемы name по X от x0 до x1 (единицы чертежа) в масштабе k пикселей на единицу, сдвинутый вниз на fy (доля пикселя).</summary>
+    public static void RequestScheme(string id, string name, float k, float x0, float x1, float fy, string tag) =>
+        Send(id, new { kind = "t_scheme", name, k, x0, x1, fy, tag });
 
     public static void RequestScreen(string id, int width, RectangleF r, string tag) =>
         Send(id, new { kind = "t_screen", w = width, rx = r.X, ry = r.Y, rw = r.Width, rh = r.Height, tag });
@@ -359,11 +362,14 @@ public static class Net
                 {
                     Name = Str(s, "name"), Aspect = Math.Clamp(Dbl(s, "aspect", 3), 0.3, 30),
                     Rect = new RectangleF((float)Dbl(s, "x"), (float)Dbl(s, "y"), (float)Dbl(s, "w"), (float)Dbl(s, "h")),
-                    Dw = (float)Dbl(s, "dw"), Dh = (float)Dbl(s, "dh"), Lvl = Str(s, "lvl"), LvlPos = Int(s, "lvlpos")
+                    Dw = (float)Dbl(s, "dw"), Dh = (float)Dbl(s, "dh"), Lvl = Str(s, "lvl"), LvlPos = Int(s, "lvlpos"),
+                    NbL = Str(s, "nbl"), NbR = Str(s, "nbr")
                 };
                 if (s.TryGetProperty("shared", out var sh) && sh.ValueKind == JsonValueKind.Array)
                     foreach (var p in sh.EnumerateArray())
                         si.Shared.Add(new SharedPiece(Str(p, "n"), (float)Dbl(p, "x1"), (float)Dbl(p, "y1"), (float)Dbl(p, "x2"), (float)Dbl(p, "y2")));
+                if (s.TryGetProperty("edges", out var eg) && eg.ValueKind == JsonValueKind.Array)
+                    foreach (var p in eg.EnumerateArray()) si.Edges.Add((Str(p, "s"), (float)Dbl(p, "x"), (float)Dbl(p, "y")));
                 st.Schemes.Add(si);
             }
         st.Popup = Bool(d, "popup");

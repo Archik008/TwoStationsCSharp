@@ -17,6 +17,9 @@ namespace StationApp.Model;
 //    signals     — светофор ("клетка#номер") → своё имя, вид
 //    switches    — стрелка (группа редактора: "g:16/20" или "k:x,y") → номер на пульте, начальное положение
 //    lines       — участок перегона → { dir: "R" / "L" — направление этого пути при запуске, title — его название }  [14.12.2026]
+//    neighbors   — соседние станции: { left, right } — их имена на сервере; по ним ДНЦ ставит схемы встык  [22.12.2026]
+//                  { leftName, rightName } — названия; { leftTracks, rightTracks }: путь → участок у края схемы —
+//                  по этим путям поезда переходят к соседу (Model/NeighborLinks.cs)
 //    times       — времена зависимостей (перевод стрелки, установка маршрута, разделка…)
 //  Записывается только то, что отличается от схемы; пусто — файла нет.
 // =====================================================================
@@ -31,6 +34,8 @@ public sealed class SchemeSettings
     [JsonPropertyName("switches")] public Dictionary<string, SwitchSetting> Switches { get; set; } = new();
     /// <summary>[ДОБАВЛЕНО 14.12.2026] Любой участок перегона (имя из схемы) → направление этого пути при запуске и его название.</summary>
     [JsonPropertyName("lines")] public Dictionary<string, LineSetting> Lines { get; set; } = new();
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Соседние станции (имена на сервере) — порядок и стыки схем у ДНЦ.</summary>
+    [JsonPropertyName("neighbors")] public NeighborSetting Neighbors { get; set; }
     [JsonPropertyName("times")] public TimeSettings Times { get; set; } = new();
 
     [JsonIgnore] public bool AutoOn => AutoRoutes != false;
@@ -94,7 +99,7 @@ public sealed class SchemeSettings
         foreach (var k in Switches.Where(p => p.Value == null || p.Value.IsEmpty).Select(p => p.Key).ToList()) Switches.Remove(k);
     }
 
-    [JsonIgnore] public bool IsEmpty => AutoRoutes == null && Routes.Count == 0 && Auto.Count == 0 && Signals.Count == 0 && Switches.Count == 0 && Lines.Count == 0 && Times.IsEmpty;
+    [JsonIgnore] public bool IsEmpty => AutoRoutes == null && Routes.Count == 0 && Auto.Count == 0 && Signals.Count == 0 && Switches.Count == 0 && Lines.Count == 0 && Neighbors == null && Times.IsEmpty;
 
     // ---- показания: как пишутся в файле и как называются в окне ----
     public static readonly (Aspect A, string Id, string Name)[] Aspects =

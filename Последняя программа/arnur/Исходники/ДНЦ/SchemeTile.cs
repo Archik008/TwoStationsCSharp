@@ -27,7 +27,7 @@ public class SchemeTile : Panel
     bool awaiting;
     long requestedAt, nextAt;
     /// <summary>Что отвела лента: масштаб (пикселей на единицу чертежа) и кусок чертежа по X.</summary>
-    float k, x0, x1;
+    float k, x0, x1, fy;
     /// <summary>[ДОБАВЛЕНО 03.12.2026, седьмая правка] Масштаб и кусок чертежа x0..x1 — «Машинист» прокручивает ленту за локомотивом.</summary>
     public float K => k;
     public float X0 => x0;
@@ -121,8 +121,12 @@ public class SchemeTile : Panel
     public SchemeInfo Info => Station?.Scheme(SchemeName);
 
     /// <summary>Место в ленте: масштаб k, кусок чертежа x0..x1, верх картинки в плитке (px), высота полосы картинок (px).</summary>
-    public void Place(float scale, float from, float to, int top, int stripH)
+    public void Place(float scale, float from, float to, float topF, int stripH)
     {
+        int top = (int)Math.Round(topF);
+        float frac = topF - top;   // [ДОБАВЛЕНО 22.12.2026] доля пикселя — её дорисует станция, чтобы пути легли точно в линию
+        if (Math.Abs(frac - fy) > 0.01) nextAt = 0;
+        fy = frac;
         if (Math.Abs(scale - k) > 1e-4 || Math.Abs(from - x0) > 0.01 || Math.Abs(to - x1) > 0.01) nextAt = 0;   // перерисовать сразу
         (k, x0, x1) = (scale, from, to);
         if (scale <= 0)
@@ -168,7 +172,7 @@ public class SchemeTile : Panel
         awaiting = true;
         requestedAt = now;
         nextAt = now + (Controlled ? 120 : visible ? 300 : 3000);   // управляемая — часто, за краем ленты — редко
-        Net.RequestScheme(StationId, SchemeName, k, x0, x1, tag);
+        Net.RequestScheme(StationId, SchemeName, k, x0, x1, fy, tag);
     }
 
     void OnScheme(string station, string scheme, string t, Image img)

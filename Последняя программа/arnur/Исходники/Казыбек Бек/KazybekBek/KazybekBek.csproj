@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- [ДОБАВЛЕНО 22.12.2026] Станция Казыбек Бек. Своего кода нет: программа собирается из «Станции по схеме»
+       (Общие_файлы.props), станция — в файле «Станция по схеме\Станции\Станция Казыбек Бек.station.json» (пишет Инструменты\SchemeGen). -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>KazybekBek</AssemblyName>
+    <RootNamespace>StationApp</RootNamespace>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
+  </PropertyGroup>
+
+  <!-- имя на сервере (его видит ДНЦ) и файл схемы рядом с exe — читает FixedStation.cs -->
+  <ItemGroup>
+    <AssemblyMetadata Include="StationId" Value="kazybek-bek" />
+    <AssemblyMetadata Include="StationFile" Value="Станция Казыбек Бек.station.json" />
+  </ItemGroup>
+
+  <Import Project="..\..\Станция по схеме\StationFromJson\Общие_файлы.props" />
+</Project>

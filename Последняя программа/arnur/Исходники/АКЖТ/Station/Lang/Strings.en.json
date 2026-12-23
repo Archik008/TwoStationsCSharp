@@ -2467,6 +2467,8 @@
 "Связь: подключение к серверу {0}": "Connection: connecting to server {0}",
 "Связь: светофоры {0} показываются по данным станции {1}": "Connection: signals {0} are shown according to station {1}",
 "Связь: сервер есть, {0} нет": "Connection: server online, {0} offline",
+"Связь: сервер есть, соседей нет": "Connection: server online, no neighbours",
+"Соседние станции: {0} — поезда переходят к ним, когда они на связи с тем же сервером.": "Neighbouring stations: {0} — trains pass to them when they are connected to the same server.",
 "Связь: сервер на связи": "Connection: server online",
 "Связь: сервер на связи ({0})": "Connection: server online ({0})",
 "Связь: сервер сообщает об ошибке — ": "Connection: the server reports an error —",

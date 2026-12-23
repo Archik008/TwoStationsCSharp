@@ -233,6 +233,10 @@ public class RailSignal
     // --- соседней станции (Neighbor) ---
     public bool NeighborOpen;
 
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Последний светофор перед краем схемы, за которым схема соседней станции (программы по
+    /// схеме, Model/NeighborLinks.cs): занят ли её блок-участок и показание её первого светофора. null — соседа нет.</summary>
+    public Func<(bool occupied, Aspect? next)?> Beyond;
+
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Показание задаёт другая станция по сети (связь диспетчеров).
     /// null — считается здесь, как раньше. Не null — светофор только показывает присланное.</summary>
     public Aspect? Remote;

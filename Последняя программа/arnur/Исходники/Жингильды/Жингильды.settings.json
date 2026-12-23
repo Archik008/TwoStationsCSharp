@@ -55,5 +55,20 @@
       "dir": "R",
       "title": "Чемолган, путь II"
     }
+  },
+  "neighbors": {
+    "left": "kazybek-bek",
+    "leftName": "Казыбек Бек",
+    "leftTracks": {
+      "I": "9БУ",
+      "II": "2БУ"
+    },
+    "right": "chemolgan",
+    "rightName": "Чемолган",
+    "rightTracks": {
+      "I": "1БУ",
+      "II": "28БУ"
+    },
+    "trainNumbers": 300
   }
 }

@@ -113,6 +113,10 @@ public class SchemeGeometry
     public bool AutoLabels;
 
     public readonly List<TrackPiece> Pieces = new();
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Концы путей у края схемы (side: L — левый край, R — правый) и имена соседних станций
+    /// на сервере — по ним ДНЦ ставит схемы встык. Задаёт «Станция по схеме»; пусто — как раньше (общие участки).</summary>
+    public readonly List<(string side, float x, float y)> Edges = new();
+    public string JoinLeft = "", JoinRight = "";
     public readonly List<PointF[]> Decor = new();          // просто линии (без участка)
     // [ДОБАВЛЕНО 13.10.2026] продолжение перегона за светофором соседней станции (до края схемы):
     // белая линия, жёлтая — когда участок section в поездном маршруте на перегон (TrackSection.LineRoute)

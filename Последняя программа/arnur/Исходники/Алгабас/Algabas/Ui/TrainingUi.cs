@@ -419,7 +419,9 @@ static class TrainingInput
             string lvl = grp == null ? "" : "lvl" + System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(grp);
             int lvlpos = grp?.IndexOf(sc) ?? 0;
             schemes.Add(new { name = pane.SchemeView.Title, aspect = g.DesignW / g.DesignH, dw = g.DesignW, dh = g.DesignH,
-                              shared, lvl, lvlpos, x, y, w, h });
+                              shared, lvl, lvlpos, x, y, w, h,
+                              // [ДОБАВЛЕНО 22.12.2026] концы путей у края схемы и соседние станции — для стыковки у ДНЦ
+                              edges = g.Edges.Select(e => new { s = e.side, e.x, e.y }).ToList(), nbl = g.JoinLeft, nbr = g.JoinRight });
             if (ui) CollectUi(pane, pi, items);   // и у спрятанной «Видом» схемы АКЖТ: её кнопки есть и нажимаются
             pi++;
         }
@@ -614,6 +616,7 @@ static class TrainingInput
                         // [ДОБАВЛЕНО 19.11.2026] принять поезд с перегона: маршрут приёма на первый свободный путь
                         var ln = StationApp.Model.ModelHost.Dispatch?.SharedLines.FirstOrDefault(x => x.wire == S("wire")).line;
                         if (ln == null) return Res(false, "у станции нет такого перегона");
+                        if (IL.Routes.Count == 0) return Res(true, "");   // [ДОБАВЛЕНО 22.12.2026] схема одного перегона — приёма нет
                         var c = IL.Routes.Select((r, ri) => (r, ri))
                             .Where(y => !y.r.Shunting && y.r.Start?.Approach != null && ln.Sections.Contains(y.r.Start.Approach) && y.r.Dest != null &&
                                         !ln.Sections.Contains(y.r.ExitSection)).ToList();   // [ИЗМЕНЕНО 03.12.2026] кроме «назад» на тот же перегон
@@ -889,20 +892,22 @@ static class TrainingInput
             if (geo.DesignH * k > 3000) k = 3000 / geo.DesignH;
             float x0 = (float)Math.Clamp(Num("x0", 0), 0, geo.DesignW), x1 = (float)Math.Clamp(Num("x1", geo.DesignW), x0, geo.DesignW);
             int w = Math.Max(1, (int)Math.Round(geo.DesignW * k));
-            // ширина = чертёж, высота с запасом: масштаб берётся по ширине; снизу строка подсказки — она отрезается
-            var size = new Size(w, (int)Math.Ceiling(geo.DesignH * k) + 90);
+            // высота с запасом: снизу строка подсказки — она отрезается
+            var size = new Size(w + 2, (int)Math.Ceiling(geo.DesignH * k) + 90);
             if (sh.Size != size) sh.Size = size;
+            // [ИЗМЕНЕНО 22.12.2026] масштаб — ровно k (было: ширина в целых пикселях / чертёж), левый край куска — на целом
+            // пикселе, по высоте — доля пикселя fy, которую просит ДНЦ: пути соседних станций ложатся точно в одну линию
+            float cx = x0 * k, fy = (float)Math.Clamp(Num("fy", 0), -1, 1);
+            sh.Fixed = (k, MathF.Round(cx) - cx, 30 + fy);
             using var full = new Bitmap(size.Width, size.Height);
             sh.DrawToBitmap(full, new Rectangle(Point.Empty, size));
-            var dr = sh.DrawnRect;
-            float s = dr.Width / geo.DesignW;   // настоящий масштаб рисунка (≈ k)
-            var cut = Rectangle.Round(new RectangleF(dr.X + x0 * s, dr.Y, (x1 - x0) * s, geo.DesignH * s));
+            var cut = new Rectangle((int)MathF.Round(cx), 30, (int)Math.Round((x1 - x0) * k), (int)Math.Round(geo.DesignH * k));
             cut.Intersect(new Rectangle(Point.Empty, size));
             if (cut.Width < 4 || cut.Height < 4) return null;
             using var crop = full.Clone(cut, full.PixelFormat);
             using var ms = new MemoryStream();
             crop.Save(ms, ImageFormat.Png);   // PNG: тонкие линии и подписи без размытия
-            return (Convert.ToBase64String(ms.ToArray()), cut.Width, cut.Height, s);
+            return (Convert.ToBase64String(ms.ToArray()), cut.Width, cut.Height, k);
         }
         catch { return null; }
     }

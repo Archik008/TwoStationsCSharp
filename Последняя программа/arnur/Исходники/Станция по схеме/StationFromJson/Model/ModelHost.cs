@@ -5,8 +5,8 @@ namespace StationApp.Model;
 // =====================================================================
 //  "СЕРДЦЕ" ПРОГРАММЫ «СТАНЦИЯ ПО СХЕМЕ»  [ДОБАВЛЕНО 10.11.2026]
 //  Как Model/ModelHost.cs Алгабаса: одна модель и один таймер 10 раз в секунду (такт зависимостей,
-//  движение поездов, мигание). Отличия: станция строится из файла .station.json; макета Arduino
-//  и связи с соседними станциями пока нет (первый этап) — общий код окна получает пустую связь.
+//  движение поездов, мигание). Отличия: станция строится из файла .station.json; макета Arduino нет.
+//  Соседние станции — у программ одной станции (Model/NeighborLinks.cs).
 // =====================================================================
 
 public static class ModelHost
@@ -22,8 +22,8 @@ public static class ModelHost
     /// <summary>Сообщение в журнал.</summary>
     public static event Action<string, LogKind> Log;
 
-    /// <summary>Связь с соседями: у станций из файла пока пустая (нужна общему коду окна).</summary>
-    public static DispatchMirror Dispatch { get; private set; }
+    /// <summary>[ИЗМЕНЕНО 22.12.2026] Связь с соседними станциями (настройка neighbors); у «Станции по схеме» — пустая.</summary>
+    public static NeighborLinks Dispatch { get; private set; }
 
     /// <summary>Папка настроек этой программы на ПК: язык, режим интерфейса, последняя открытая схема.</summary>
     public static readonly string SettingsDir = Path.Combine(
@@ -48,9 +48,10 @@ public static class ModelHost
         DispatchLink.SettingsFile = Path.Combine(SettingsDir, "server.txt");
         Ui.UiSettings.Load();     // режим интерфейса и панели (интерфейс.txt рядом с server.txt)
         Model.Trains.LocoSlots = Ui.UiSettings.LocoSlots;   // [ДОБАВЛЕНО 27.11.2026] подсекций на локомотив («Параметры»)
-        Dispatch = new DispatchMirror(il, Model.Trains, "none", "—",
-            own: Array.Empty<(string, string)>(), mirror: Array.Empty<(string, string)>(),
-            sharedLines: Array.Empty<(string, DirectionLine)>(), sharedSections: Array.Empty<(string, string)>());
+        if (FixedStation.On) Model.Trains.NumberFrom = (Model.Layout.Set.Neighbors?.TrainNumbers ?? 0) / 2 * 2;
+        Dispatch = new NeighborLinks(Model.Layout, Model.Trains, FixedStation.On);
+        DispatchLink.StatusChanged += OnDispatchChanged;
+        DispatchLink.PeersChanged += OnDispatchChanged;
         DispatchLink.Log += (m, k) => Log?.Invoke(m, k);
         Training.Init(il, Model.Trains);
         Training.SpawnSources.AddRange(Model.Layout.View.SpawnButtons);
@@ -69,6 +70,12 @@ public static class ModelHost
 
     public static void MarkDirty() => dirty = true;
 
+    static void OnDispatchChanged()
+    {
+        Dispatch.Apply();
+        dirty = true;
+    }
+
     static void OnTimer()
     {
         const double dt = 0.1;
@@ -80,6 +87,7 @@ public static class ModelHost
         Model.Trains.Tick(mdt);
         if (Model.Trains.AnyMoved()) dirty = true;     // [ДОБАВЛЕНО 11.12.2026] поезд едет по участку — ярлык движется
         Training.Tick(dt);
+        Dispatch.Tick();
 
         blinkAcc += dt;
         if (blinkAcc >= 0.5)

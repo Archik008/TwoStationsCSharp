@@ -58,7 +58,7 @@ static class Program
         Yard.Lay.Use(geo);
         SaveLast(path);
         YardForm.AiEnabled = false;      // ИИ-помощник горки — в самой «Сортировочной»
-        var sortDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Сортировочная"));
+        var sortDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Станции", "Сортировочная"));   // [ИЗМЕНЕНО 22.12.2026] программы станций — в папке «Станции»
         if (File.Exists(Path.Combine(sortDir, "ИНСТРУКЦИЯ.txt"))) YardForm.GuideDir = sortDir;
         YardForm.StartNotes.AddRange(notes.Where(n => !n.StartsWith("горка из файла")));
         YardForm.TopButtons.Add(("Схема…", f => { var p = AskFile(f); if (p != null) Reopen(f, p); }));

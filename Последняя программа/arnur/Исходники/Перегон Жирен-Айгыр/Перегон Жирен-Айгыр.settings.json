@@ -9,5 +9,20 @@
       "dir": "R",
       "title": "Путь II (чётный)"
     }
+  },
+  "neighbors": {
+    "left": "zhiren",
+    "leftName": "Жирен-Айгыр",
+    "leftTracks": {
+      "I": "1БУ",
+      "II": "ЧУ"
+    },
+    "right": "kazybek-bek",
+    "rightName": "Казыбек Бек",
+    "rightTracks": {
+      "I": "НУ",
+      "II": "2БУ"
+    },
+    "trainNumbers": 100
   }
 }

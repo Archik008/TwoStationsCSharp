@@ -1,0 +1,36 @@
+{
+  "format": "station-scheme-settings",
+  "lines": {
+    "IЧГП": {
+      "dir": "L",
+      "title": "Шу, путь I"
+    },
+    "IIЧГП": {
+      "dir": "R",
+      "title": "Шу, путь II"
+    },
+    "IНГП": {
+      "dir": "L",
+      "title": "Алматы, путь I"
+    },
+    "IIНГП": {
+      "dir": "R",
+      "title": "Алматы, путь II"
+    }
+  },
+  "neighbors": {
+    "left": "chemolgan-aksengir",
+    "leftName": "Перегон Чемолган — Аксенгир",
+    "leftTracks": {
+      "I": "9БУ",
+      "II": "2БУ"
+    },
+    "right": "burundai",
+    "rightName": "Бурундай",
+    "rightTracks": {
+      "I": "1БУ",
+      "II": "1ДБУ"
+    },
+    "trainNumbers": 400
+  }
+}
