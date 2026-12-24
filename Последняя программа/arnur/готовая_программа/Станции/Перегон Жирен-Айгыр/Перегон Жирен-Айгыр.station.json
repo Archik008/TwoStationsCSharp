@@ -1,0 +1,719 @@
+{
+  "format": "station-editor",
+  "version": 1,
+  "name": "Перегон Жирен-Айгыр – Казыбек Бек",
+  "tiles": {
+    "0,2": {
+      "t": "exit",
+      "v": 0,
+      "sec": "1БУ"
+    },
+    "0,5": {
+      "t": "exit",
+      "v": 0,
+      "sec": "ЧУ"
+    },
+    "1,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "1БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "other",
+          "name": "Н",
+          "id": 13,
+          "fixed": true
+        }
+      ]
+    },
+    "2,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "1БУ"
+    },
+    "3,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "1БУ"
+    },
+    "4,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "1БУ"
+    },
+    "5,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "1БУ"
+    },
+    "6,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "1",
+          "id": 1,
+          "fixed": true
+        }
+      ]
+    },
+    "7,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "8,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "9,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "10,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "11,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "3",
+          "id": 2,
+          "fixed": true
+        }
+      ]
+    },
+    "12,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "13,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "14,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "15,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "16,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "5",
+          "id": 3,
+          "fixed": true
+        }
+      ]
+    },
+    "17,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "18,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "19,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "20,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "21,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "7",
+          "id": 4,
+          "fixed": true
+        }
+      ]
+    },
+    "22,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "23,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "24,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "25,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "26,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "barrier",
+          "name": "ЧЗ1",
+          "id": 17,
+          "fixed": true
+        }
+      ]
+    },
+    "27,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "28,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "29,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "30,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "31,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "32,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "9",
+          "id": 5,
+          "fixed": true
+        }
+      ]
+    },
+    "33,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "34,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "barrier",
+          "name": "НЗ1",
+          "id": 19,
+          "fixed": true
+        }
+      ]
+    },
+    "35,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "36,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "37,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "38,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "39,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "40,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "41,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "НУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "11",
+          "id": 6,
+          "fixed": true
+        }
+      ]
+    },
+    "42,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "НУ"
+    },
+    "43,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "НУ"
+    },
+    "44,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "НУ"
+    },
+    "45,2": {
+      "t": "straight",
+      "v": 0,
+      "sec": "НУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "other",
+          "name": "ЧД",
+          "id": 15,
+          "fixed": true
+        }
+      ]
+    },
+    "1,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "ЧУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "other",
+          "name": "НД",
+          "id": 14,
+          "fixed": true
+        }
+      ]
+    },
+    "2,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "ЧУ"
+    },
+    "3,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "ЧУ"
+    },
+    "4,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "ЧУ"
+    },
+    "5,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "ЧУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "12",
+          "id": 7,
+          "fixed": true
+        }
+      ]
+    },
+    "6,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "7,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "8,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "9,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "10,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "10",
+          "id": 8,
+          "fixed": true
+        }
+      ]
+    },
+    "11,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "12,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "13,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "14,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "15,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "8",
+          "id": 9,
+          "fixed": true
+        }
+      ]
+    },
+    "16,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "17,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "18,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "19,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "20,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "6",
+          "id": 10,
+          "fixed": true
+        }
+      ]
+    },
+    "21,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "22,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "23,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "24,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "barrier",
+          "name": "ЧЗ2",
+          "id": 18,
+          "fixed": true
+        }
+      ]
+    },
+    "25,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "26,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "4",
+          "id": 11,
+          "fixed": true
+        }
+      ]
+    },
+    "27,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "28,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "29,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "30,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "31,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "32,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "barrier",
+          "name": "НЗ2",
+          "id": 20,
+          "fixed": true
+        }
+      ]
+    },
+    "33,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "34,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "35,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ"
+    },
+    "36,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "4БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "2",
+          "id": 12,
+          "fixed": true
+        }
+      ]
+    },
+    "37,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "38,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "39,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "40,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "41,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "42,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "43,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "44,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ"
+    },
+    "45,5": {
+      "t": "straight",
+      "v": 0,
+      "sec": "2БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "other",
+          "name": "Ч",
+          "id": 16,
+          "fixed": true
+        }
+      ]
+    },
+    "46,2": {
+      "t": "exit",
+      "v": 1,
+      "sec": "НУ"
+    },
+    "46,5": {
+      "t": "exit",
+      "v": 1,
+      "sec": "2БУ"
+    }
+  },
+  "sections": {
+    "1БУ": {
+      "type": "line"
+    },
+    "3БУ": {
+      "type": "line"
+    },
+    "5БУ": {
+      "type": "line"
+    },
+    "7БУ": {
+      "type": "line"
+    },
+    "9БУ": {
+      "type": "line"
+    },
+    "11БУ": {
+      "type": "line"
+    },
+    "НУ": {
+      "type": "line"
+    },
+    "ЧУ": {
+      "type": "line"
+    },
+    "12БУ": {
+      "type": "line"
+    },
+    "10БУ": {
+      "type": "line"
+    },
+    "8БУ": {
+      "type": "line"
+    },
+    "6БУ": {
+      "type": "line"
+    },
+    "4БУ": {
+      "type": "line"
+    },
+    "2БУ": {
+      "type": "line"
+    }
+  },
+  "texts": {
+    "0,0": {
+      "text": "← Ст. Жирен-Айгыр, Шу",
+      "size": 16
+    },
+    "41,0": {
+      "text": "Ст. Казыбек Бек, Алматы →",
+      "size": 16
+    },
+    "28,3": {
+      "text": "мост",
+      "size": 16
+    }
+  },
+  "even": "R",
+  "autoNumbers": false,
+  "trackGaps": true,
+  "secLabels": true
+}

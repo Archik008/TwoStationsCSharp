@@ -472,7 +472,7 @@ public class DncForm : Form
             int w = p.Known ? Math.Max(8, (int)Math.Round((p.X1 - p.X0) * k)) : Ribbon.UnknownW;
             var size = new Size(w, stripH + SchemeTile.HeadH);
             if (p.Tile.Size != size) p.Tile.Size = size;
-            if (p.Known) p.Tile.Place(k, p.X0, p.X1, (int)Math.Round(p.Top * k), stripH);
+            if (p.Known) p.Tile.Place(k, p.X0, p.X1, p.Top * k, stripH);
             else p.Tile.Place(0, 0, 0, 0, stripH);
         }
         strip.ResumeLayout();

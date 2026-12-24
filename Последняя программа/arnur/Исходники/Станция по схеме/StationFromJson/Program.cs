@@ -24,7 +24,8 @@ static class Program
         LangUi.Install();
         SchemeStyle.Load();
 
-        string path = args.FirstOrDefault(File.Exists) ?? LoadLast() ?? AskFile(null);
+        string path = FixedStation.On ? FixedStation.File          // [ДОБАВЛЕНО 14.12.2026] программа одной станции — только своя схема
+                                      : args.FirstOrDefault(File.Exists) ?? LoadLast() ?? AskFile(null);
         while (true)
         {
             if (path == null) return;                                // выбор схемы отменён
@@ -39,6 +40,7 @@ static class Program
             {
                 MessageBox.Show(L.T("Не удалось построить станцию по схеме") + $"\n{path}\n\n{L.T(ex.Message)}",
                     L.T("Станция по схеме"), MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (FixedStation.On) return;
                 path = AskFile(null);
             }
         }
@@ -56,7 +58,7 @@ static class Program
         Yard.Lay.Use(geo);
         SaveLast(path);
         YardForm.AiEnabled = false;      // ИИ-помощник горки — в самой «Сортировочной»
-        var sortDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Сортировочная"));
+        var sortDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Станции", "Сортировочная"));   // [ИЗМЕНЕНО 22.12.2026] программы станций — в папке «Станции»
         if (File.Exists(Path.Combine(sortDir, "ИНСТРУКЦИЯ.txt"))) YardForm.GuideDir = sortDir;
         YardForm.StartNotes.AddRange(notes.Where(n => !n.StartsWith("горка из файла")));
         YardForm.TopButtons.Add(("Схема…", f => { var p = AskFile(f); if (p != null) Reopen(f, p); }));

@@ -272,11 +272,15 @@ public class TrainSim
     public int LocoSlots = 1;
     int counter;
     /// <summary>[ДОБАВЛЕНО 17.12.2026] Номер поставленного поезда начинается с текущего года: 2026 → 2026001, 2026002…</summary>
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] С какого номера (чётное) считает эта станция: соседи передают поезда друг другу — номера не должны совпасть.</summary>
+    public int NumberFrom;
     static int YearBase => DateTime.Now.Year * 1000;
 
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Поезд уходит со схемы (на соседнюю станцию): поезд, участок, с которого
     /// уходит, шаг топологии. Связь диспетчеров передаёт такой поезд соседу.</summary>
     public event Action<VirtualTrain, TrackSection, TrackStep> Exited;
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Почему поезд не может уйти с участка за край схемы (у соседа занято), null — может.</summary>
+    public Func<VirtualTrain, TrackSection, string> HoldExit;
     /// <summary>[ДОБАВЛЕНО 20.10.2026, этап 3] Поезд проехал светофор с запрещающим показанием (отказ тормозов).</summary>
     public event Action<VirtualTrain, RailSignal> PassedAtDanger;
     /// <summary>[ДОБАВЛЕНО 10.12.2026] Машинист в ручном режиме проехал светофор, у которого поезд по сигналам встал бы (запрещающий;
@@ -345,7 +349,7 @@ public class TrainSim
             il.Say($"Нельзя поставить поезд: участок {at.Label} занят", LogKind.Refuse);
             return null;
         }
-        var t = new VirtualTrain { Number = YearBase + ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed; [ИЗМЕНЕНО 17.12.2026] номер — с текущего года
+        var t = new VirtualTrain { Number = YearBase + NumberFrom + ++counter * 2 - (dir == Dir.Right ? 0 : 1), Dir = dir, Shunting = shunting, Placed = true };   // [ИЗМЕНЕНО 01.12.2026] Placed; [ИЗМЕНЕНО 17.12.2026] номер — с текущего года
         // чётные номера — чётное направление (→), нечётные — нечётное (←), как на ЖД
         // [ДОБАВЛЕНО 17.12.2026] номер начинается с года: 2026002, 2026001, 2026004… (2026000 — чётное, чётность сохраняется)
         t.Cells.Add(at);
@@ -629,6 +633,12 @@ public class TrainSim
         if (step.Exit && t.Shunting && !IsManual(t))   // [ИЗМЕНЕНО 01.12.2026] ручной локомотив уходит и к соседу
         {
             Wait(t, $"стоит на {head.Label}: маневровый состав не уходит со станции ({step.ExitName})");
+            return;
+        }
+
+        if (step.Exit && HoldExit?.Invoke(t, head) is { } holdExit)   // [ДОБАВЛЕНО 22.12.2026]
+        {
+            Wait(t, holdExit);
             return;
         }
 

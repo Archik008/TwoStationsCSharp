@@ -12,11 +12,14 @@ namespace DncApp;
 //     показывается целиком с её схемы (стык — на дальнем от неё конце перегона), иначе поезд пропадал на стыке;
 //   • стык «край в край»: схемы одной программы в общей системе координат (АКЖТ и путевой пост — как на
 //     двух мониторах) — встык, на одной высоте чертежа;
+//   • [22.12.2026] стык по концам путей: станции из файла схемы общих участков не имеют, но сообщают, где их пути
+//     доходят до края чертежа, и соседние станции. Режем по концам путей и ставим встык, по высоте — так, чтобы
+//     в линию легло как можно больше путей (I к I, II к II). Порядок — по соседям; стоят рядом не соседи — тоже стыкуем;
 //   • соседи без общего пути — с зазором, по высоте — по середине.
 //  Всё считается в единицах чертежа (масштаб 1), окно умножает на свой масштаб k.
 // =====================================================================
 
-public enum JoinKind { None, Level, Shared }
+public enum JoinKind { None, Level, Shared, Edge }
 
 /// <summary>Стык левой схемы A с правой B: где резать (X на чертеже A и B) и насколько B ниже A (единицы чертежа).</summary>
 public record Join(JoinKind Kind, float SeamA, float SeamB, float Dy, string Name)
@@ -47,7 +50,28 @@ public static class Ribbon
     /// <summary>Ширина плитки станции, о которой ещё ничего не известно (нет связи / нет ответа), пикселей.</summary>
     public const int UnknownW = 360;
 
-    public static Join Find(string stA, SchemeInfo a, string stB, SchemeInfo b)
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Стык по концам путей: у A — правый край, у B — левый.</summary>
+    static Join FindEdge(SchemeInfo a, SchemeInfo b)
+    {
+        var ea = a.Edges.Where(e => e.side == "R").ToList();
+        var eb = b.Edges.Where(e => e.side == "L").ToList();
+        if (ea.Count == 0 || eb.Count == 0) return Join.None;
+        // сдвиг, при котором совпадает больше всего путей; поровну — первые сверху
+        float best = 0;
+        int n = 0;
+        foreach (var x in ea.OrderBy(e => e.y))
+            foreach (var y in eb.OrderBy(e => e.y))
+            {
+                float dy = x.y - y.y;
+                int c = ea.Count(p => eb.Any(q => Math.Abs(p.y - q.y - dy) < 1));
+                if (c > n) (n, best) = (c, dy);
+            }
+        // режем на 2 единицы внутрь пути — у самого стыка линия сплошная с обеих сторон
+        return new Join(JoinKind.Edge, ea.Max(e => e.x) - 2, eb.Min(e => e.x) + 2, best, "");
+    }
+
+    /// <param name="any">стыковать по концам путей и не соседей (схемы уже стоят рядом); false — только соседей (для порядка)</param>
+    public static Join Find(string stA, SchemeInfo a, string stB, SchemeInfo b, bool any = false)
     {
         if (a is not { Dw: > 0 } || b is not { Dw: > 0 }) return Join.None;
         // одна программа, общая система координат: A левее B
@@ -61,7 +85,8 @@ public static class Ribbon
             foreach (var pb in b.Shared)
                 if (pb.N == pa.N && (pb.X1 + pb.X2) / 2 <= b.Dw / 2 && Math.Abs(pb.X2 - pb.X1) >= 1) pairs.Add((pa, pb));
         }
-        if (pairs.Count == 0) return Join.None;
+        if (pairs.Count == 0)
+            return stA != stB && (any || a.NbR == stB || b.NbL == stA) ? FindEdge(a, b) : Join.None;   // [ИЗМЕНЕНО 22.12.2026] было: None
         static float Min(SharedPiece p) => Math.Min(p.X1, p.X2);
         static float Max(SharedPiece p) => Math.Max(p.X1, p.X2);
         static float Y(SharedPiece p) => (p.Y1 + p.Y2) / 2;
@@ -94,7 +119,7 @@ public static class Ribbon
             if (!p.Known) { continue; }
             if (prev == null) { p.Top = 0; prev = p; continue; }
             var j = list.IndexOf(prev) == list.IndexOf(p) - 1
-                ? Find(prev.Tile.StationId, prev.Info, p.Tile.StationId, p.Info) : Join.None;
+                ? Find(prev.Tile.StationId, prev.Info, p.Tile.StationId, p.Info, true) : Join.None;
             // резать можно, только если от схем что-то остаётся
             if (j.Kind != JoinKind.None && j.SeamA > prev.X0 + 20 && j.SeamB < p.Info.Dw - 20)
             {

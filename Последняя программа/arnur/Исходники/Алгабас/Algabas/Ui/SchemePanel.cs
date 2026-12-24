@@ -99,8 +99,14 @@ class RailSchemePanel : Panel
     // =================================================================
     //  МАСШТАБ
     // =================================================================
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] Невидимая копия схемы для ДНЦ и «Машиниста»: масштаб и сдвиг рисунка ровно такие, какие
+    /// просят. Раньше их считала сама панель (у «Станции по схеме» — с полосами прокрутки на картинке, у всех — с
+    /// округлением), и пути соседних станций не сходились.</summary>
+    public (float k, float x, float y)? Fixed;
+
     void UpdateTransform()
     {
+        if (Fixed is { } fx) { scale = fx.k; off = new PointF(fx.x, fx.y); return; }
         // [ИЗМЕНЕНО 08.10.2026] Общий масштаб с соседней схемой: пути I и II АКЖТ и поста —
         // на одном уровне. Скрытая (кнопкой «Вид») схема в расчёт не берётся.
         var group = LevelGroup?.Where(p => p.Width > 0 && p.Height > 30 && p.FindForm() != null).ToList();
@@ -1092,7 +1098,7 @@ class RailSchemePanel : Panel
         if (selected != null && selected != s)
             tc = targetSigs.Contains(s) ? (Blink ? TargetColor : Color.White) : Dimmed;   // [23.11.2026] мигает зелёным (было светло-жёлтым)
         // [ИЗМЕНЕНО 03.12.2026] погашенный проходной — тусклый, но не когда он конец набираемого маршрута: тогда мигает, как все
-        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark && !(selected != null && targetSigs.Contains(s))) tc = Dimmed;
+        if (s.Kind == SignalKind.Automatic && s.Aspect == Aspect.Dark && s.Lamps.Length > 1 /* [14.12.2026] заградительный погашен всегда — имя не тускнеет */ && !(selected != null && targetSigs.Contains(s))) tc = Dimmed;
         using var tb = new SolidBrush(tc);
         var font = SigFont(s);
         if (selected != null && s.Kind == SignalKind.Automatic && targetSigs.Contains(s)) font = fSig;   // [ДОБАВЛЕНО 03.12.2026] конец маршрута — как у выходных

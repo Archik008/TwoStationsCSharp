@@ -110,7 +110,9 @@ public class DispatchMirror
             lines.Add(new SyncLine { Wire = wire, Line = line, LastDir = line.Current });
         sections = sharedSections.Select(x => (x.wire, FindSection(x.local))).ToArray();
 
-        il.DirectionGate = Gate;
+        // [ИЗМЕНЕНО 22.12.2026] соседей может быть двое (программы по схеме): чужой перегон — следующему
+        var nextGate = il.DirectionGate;
+        il.DirectionGate = (line, dir, aux) => lines.Any(x => x.Line == line) ? Gate(line, dir, aux) : nextGate?.Invoke(line, dir, aux) ?? false;
         DispatchLink.EventReceived += OnEvent;
         trains.Exited += OnTrainExited;
     }
@@ -160,6 +162,14 @@ public class DispatchMirror
                 sl.PendingId = 0;
             }
         }
+        // [ДОБАВЛЕНО 22.12.2026] вопрос соседу о пути, проходящем через нас, остался без ответа
+        foreach (var (id, a) in asked.ToList())
+            if (DateTime.UtcNow > a.Until)
+            {
+                asked.Remove(id);
+                DispatchLink.SendEvent(PeerId, new { kind = "dir_cancel", id });
+                a.Done(false, $"дежурный станции {PeerName} не ответил");
+            }
         // окно у нашего дежурного висит дольше, чем ждёт сосед (не должно быть, но на всякий случай)
         if (incoming != null && !incoming.Line.Line.Syncing)
         {
@@ -169,8 +179,12 @@ public class DispatchMirror
         }
         UpdateOwnLineRoutes();
         Reconcile();
-        Publish();
+        if (SelfPublish) Publish();
     }
+
+    /// <summary>[ДОБАВЛЕНО 22.12.2026] false — снимок в сеть отправляет хозяин (у станции несколько соседей, а снимок один).</summary>
+    public bool SelfPublish = true;
+    public void CollectLines(Dictionary<string, (Dir dir, long ver)> to) { foreach (var sl in lines) to[sl.Wire] = (sl.Line.Current, sl.Ver); }
 
     /// <summary>[ДОБАВЛЕНО 12.10.2026] Наш поездной маршрут на перегон (отправление: выход на общий участок)
     /// продолжается по всему перегону до входного светофора соседа — подсвечиваем НАУ и Б12 у себя
@@ -187,6 +201,34 @@ public class DispatchMirror
                 changed = true;
             }
         if (changed) il.NotifyChanged();
+    }
+
+    // ---- [ДОБАВЛЕНО 22.12.2026] ПЕРЕГОН МЕЖДУ ДВУМЯ СТАНЦИЯМИ — отдельная схема: путь один, соседей двое.
+    //      Просьбу одного передаём другому и отвечаем, когда ответит он (Model/NeighborLinks.cs).
+    /// <summary>Спросить соседа с другой стороны: (путь, направление, ВСП, сколько ждать, ответ) → как отменить; null — спрашивать некого.</summary>
+    public Func<DirectionLine, Dir, bool, double, Action<bool, string>, Action> Transit;
+    /// <summary>true — направление этого пути сейчас согласуется с обоими соседями: чужое не принимать.</summary>
+    public Func<DirectionLine, bool> Hold;
+    sealed record Question(SyncLine Line, Action<bool, string> Done, DateTime Until);
+    readonly Dictionary<int, Question> asked = new();
+
+    public Action Ask(DirectionLine line, Dir target, bool aux, double seconds, Action<bool, string> done)
+    {
+        var sl = lines.FirstOrDefault(x => x.Line == line);
+        if (sl == null || !DispatchLink.Enabled || DispatchLink.Peer(PeerId) == null) return null;
+        int id = ++requestCounter;
+        asked[id] = new Question(sl, done, DateTime.UtcNow.AddSeconds(seconds));
+        DispatchLink.SendEvent(PeerId, new
+        {
+            kind = "dir_request", line = sl.Wire, dir = target.ToString(), aux, ver = Math.Max(sl.Ver, PeerLine(sl)?.ver ?? 0) + 1, id, timeout = seconds
+        });
+        return () => { if (asked.Remove(id)) DispatchLink.SendEvent(PeerId, new { kind = "dir_cancel", id }); };
+    }
+
+    /// <summary>Наше направление — главное: сосед согласился на смену, а второй сосед отказал.</summary>
+    public void Assert(DirectionLine line)
+    {
+        foreach (var sl in lines.Where(x => x.Line == line)) sl.Ver = Math.Max(sl.Ver, PeerLine(sl)?.ver ?? 0) + 2;
     }
 
     /// <summary>Отправить показания своих светофоров и направления (сеть отправит, только если они изменились).</summary>
@@ -244,6 +286,7 @@ public class DispatchMirror
             bool peerNewer = pVer > sl.Ver || (pVer == sl.Ver && string.CompareOrdinal(PeerId, DispatchLink.StationId) < 0);
             if (!peerNewer) continue;                         // у нас новее — сосед примет наше
             if (sl.PendingId != 0 || sl.Line.AuxRunning) continue;   // идёт наша смена — ждём её окончания
+            if (Hold?.Invoke(sl.Line) == true || asked.Values.Any(a => a.Line == sl)) continue;   // [22.12.2026] согласуется с обоими соседями
 
             var busy = sl.Line.DependentRoutes.FirstOrDefault(r => r.Active);
             if (busy != null)
@@ -333,14 +376,31 @@ public class DispatchMirror
         }
 
         var inc = new Incoming { Id = id, Line = sl, Target = target, Aux = aux, Ver = ver };
+        // ответить надо раньше, чем у соседа кончится ожидание
+        double seconds = Math.Max(3, timeout - 3);
+        // [ДОБАВЛЕНО 22.12.2026] путь идёт через нас к другой станции — решает она
+        if (Transit != null)
+        {
+            incoming = inc;
+            line.SyncTimer = seconds + 2;
+            line.SyncTimeoutText = "";
+            inc.Request = new ConsentRequest { Seconds = seconds };
+            var cancel = Transit(line, target, aux, seconds, (ok, why) => Respond(inc, ok, why));
+            if (cancel != null)
+            {
+                inc.Request.Cancelled += cancel;
+                il.NotifyChanged();
+                return;
+            }
+            incoming = null;
+            line.SyncTimer = 0;
+        }
         if (AskConsent == null)
         {
             Accept(inc);
             return;
         }
 
-        // ответить надо раньше, чем у соседа кончится ожидание
-        double seconds = Math.Max(3, timeout - 3);
         incoming = inc;
         line.SyncTimer = seconds + 2;            // пока дежурный думает — маршруты на перегон не задаются
         line.SyncTimeoutText = "";
@@ -438,6 +498,12 @@ public class DispatchMirror
     void OnReply(JsonElement d)
     {
         int id = d.TryGetProperty("id", out var i) && i.TryGetInt32(out var ii) ? ii : 0;
+        if (asked.Remove(id, out var q))   // [ДОБАВЛЕНО 22.12.2026] ответ на вопрос о пути, проходящем через нас
+        {
+            bool yes = d.TryGetProperty("ok", out var y) && y.ValueKind == JsonValueKind.True;
+            q.Done(yes, yes ? "" : $"станция {PeerName}: {Str(d, "reason")}");
+            return;
+        }
         var sl = lines.FirstOrDefault(x => x.PendingId != 0 && x.PendingId == id);
         if (sl == null) return;                      // опоздавший ответ — уже не ждём
         sl.PendingId = 0;
@@ -473,7 +539,7 @@ public class DispatchMirror
     {
         var peer = DispatchLink.Enabled ? DispatchLink.Peer(PeerId) : null;
         bool changed = false;
-        bool allKnown = true;
+        bool allKnown = mirror.Length > 0 || peer != null;   // [ИЗМЕНЕНО 22.12.2026] светофоров-копий может не быть
 
         foreach (var (wire, sig) in mirror)
         {
@@ -509,6 +575,12 @@ public class DispatchMirror
             }
         }
 
+        if (peer == null && asked.Count > 0)   // [ДОБАВЛЕНО 22.12.2026]
+        {
+            var gone = asked.Values.ToList();
+            asked.Clear();
+            foreach (var a in gone) a.Done(false, $"станция {PeerName} отключилась");
+        }
         // сосед пропал, пока наш дежурный решал, — окно больше не нужно
         if (peer == null && incoming != null)
             DropIncoming($"{incoming.Line.Line.Title}: станция {PeerName} отключилась — запрос смены направления отменён");
@@ -516,7 +588,10 @@ public class DispatchMirror
         var newMode = !DispatchLink.Enabled ? Mode.Off : allKnown ? Mode.Remote : Mode.NoData;
         if (newMode != mode)
         {
-            il.Say(newMode switch
+            // [ДОБАВЛЕНО 22.12.2026] без светофоров-копий — только о самой станции
+            if (mirror.Length == 0) il.Say(newMode == Mode.Remote ? $"Связь: станция {PeerName} на связи — поезда переходят" : $"Связь: станции {PeerName} нет на связи",
+                                           newMode == Mode.NoData ? LogKind.Aux : LogKind.Info);
+            else il.Say(newMode switch
             {
                 Mode.Remote => $"Связь: светофоры {MirrorNames} показываются по данным станции {PeerName}",
                 Mode.NoData => $"Связь: нет данных от станции {PeerName} — светофоры {MirrorNames} погашены",
@@ -534,18 +609,22 @@ public class DispatchMirror
     }
 
     /// <summary>Направление какого-нибудь общего перегона сейчас не совпадает с соседом.</summary>
-    bool DirectionMismatch => lines.Any(sl => PeerLine(sl) is { } pl && pl.dir != sl.Line.Current);
+    public bool DirectionMismatch => lines.Any(sl => PeerLine(sl) is { } pl && pl.dir != sl.Line.Current);
+
+    /// <summary>[ДОБАВЛЕНО 14.12.2026] Соседних станций нет (программы по схеме): на сервере — только для ДНЦ.</summary>
+    bool NoPeer => PeerId == "none";
 
     /// <summary>Строка для верхней панели окна.</summary>
     public string StatusText =>
         !DispatchLink.Enabled ? "Связь: выключена"
         : !DispatchLink.IsConnected ? "Связь: нет сервера"
+        : NoPeer ? "Связь: сервер на связи"   // [ДОБАВЛЕНО 14.12.2026] соседей нет — станция нужна только ДНЦ
         : mode != Mode.Remote ? $"Связь: сервер есть, {PeerName} нет"
         : DirectionMismatch ? $"Связь: {PeerName} на связи, направление НЕ совпадает"
         : $"Связь: {PeerName} на связи";
 
     /// <summary>0 — выключена (серый), 1 — проблема (красный), 2 — всё хорошо (зелёный).</summary>
-    public int StatusLevel => !DispatchLink.Enabled ? 0 : mode == Mode.Remote && !DirectionMismatch ? 2 : 1;
+    public int StatusLevel => !DispatchLink.Enabled ? 0 : NoPeer ? (DispatchLink.IsConnected ? 2 : 1) : mode == Mode.Remote && !DirectionMismatch ? 2 : 1;
 }
 
 /// <summary>[ДОБАВЛЕНО 12.10.2026] Вопрос дежурному: дать согласие соседней станции на смену направления?

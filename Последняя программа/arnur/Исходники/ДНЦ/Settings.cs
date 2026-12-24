@@ -17,7 +17,7 @@ public static class Settings
     /// <summary>Адрес сервера PromServer ("192.168.1.5" или "192.168.1.5:8090").</summary>
     public static string Server = "127.0.0.1";
     /// <summary>Сколько схем можно открыть в окне (N).</summary>
-    public static int Max = 8;
+    public static int Max = 10;   // [ИЗМЕНЕНО 22.12.2026] было 8: пять станций по схеме, Чемолган, АКЖТ (две схемы) и Алгабас — уже 9
     /// <summary>Масштаб ленты: доля высоты окна, которую занимает схема (1 — во всю высоту).</summary>
     public static float Zoom = 1f;
     /// <summary>Схемы в окне по порядку слева направо: станция на сервере и название схемы.</summary>
@@ -54,7 +54,10 @@ public static class Settings
                 switch (k)
                 {
                     case "server": Server = v; break;
-                    case "max": if (int.TryParse(v, out var m)) Max = Math.Clamp(m, 1, 30); break;
+                    case "schemes": if (int.TryParse(v, out var m)) Max = Math.Clamp(m, 1, 30); break;
+                    case "max":   // [ИЗМЕНЕНО 22.12.2026] ключ прежних версий: 8 там записано само (было по умолчанию) — теперь 10
+                        if (int.TryParse(v, out var m0) && m0 != 8) Max = Math.Clamp(m0, 1, 30);
+                        break;
                     case "zoom":
                         if (float.TryParse(v, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var z))
                             Zoom = Math.Clamp(z, 0.05f, 1f);
@@ -84,7 +87,7 @@ public static class Settings
         try
         {
             Directory.CreateDirectory(Dir);
-            var lines = new List<string> { $"server={Server}", $"max={Max}", "zoom=" + Zoom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), $"mode={Mode}", $"order={(ManualOrder ? "manual" : "auto")}", $"panel={PanelSide}",
+            var lines = new List<string> { $"server={Server}", $"schemes={Max}", "zoom=" + Zoom.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture), $"mode={Mode}", $"order={(ManualOrder ? "manual" : "auto")}", $"panel={PanelSide}",
                                      $"manual={(Manual ? 1 : 0)}", $"cab={(CabOnPrimary ? "primary" : "second")}",   // [ДОБАВЛЕНО 01.12.2026, 02.12.2026]
                                      "drivex=" + DriveSpeedX.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) };   // [ДОБАВЛЕНО 14.12.2026]
             lines.AddRange(Tiles.Select(t => $"tile={t.station}|{t.scheme}"));

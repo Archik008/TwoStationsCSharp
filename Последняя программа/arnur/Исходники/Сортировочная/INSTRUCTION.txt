@@ -50,7 +50,7 @@ CONTENTS
 
 1. STARTING THE PROGRAM
 -----------------------
-  Run: готовая_программа\Сортировочная\Sortirovka.exe (no need to install .NET).
+  Run: готовая_программа\Станции\Сортировочная\Sortirovka.exe (no need to install .NET).
   The window opens full screen. Next to the program:
     ИНСТРУКЦИЯ.txt, НҰСҚАУЛЫҚ.txt, INSTRUCTION.txt — this guide in Russian, Kazakh and English
       (opened with the «Guide» button or the F1 key);
