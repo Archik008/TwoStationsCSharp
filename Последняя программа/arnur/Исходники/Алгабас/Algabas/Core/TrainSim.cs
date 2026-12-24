@@ -296,6 +296,9 @@ public class TrainSim
     public Func<VirtualTrain, TrackStep, bool> Permit;
     /// <summary>Почему нельзя вступить на участок («окно»), null — можно.</summary>
     public Func<VirtualTrain, TrackSection, string> Blocked;
+    /// <summary>[ДОБАВЛЕНО 24.12.2026] Схема из файла: на какой участок поезд уходит с этого участка, как стрелки стоят сейчас, — даже если
+    /// там стрелка не по ходу и ехать нельзя (next тогда даёт null). null — путь обрывается ещё на самом участке. Не задано — схема не умеет.</summary>
+    public Func<TrackSection, Dir, TrackSection> Toward;
     /// <summary>Поезд появился на схеме (номер, категория по умолчанию).</summary>
     public event Action<VirtualTrain> Spawned;
     /// <summary>Поезд закончил осаживание.</summary>
@@ -799,30 +802,41 @@ public class TrainSim
         // ходу (с пошёрстного направления), — взрез, как в жизни: стрелка без контроля, звонок, ШН; машинисту — нарушение
         // (DriverCutSwitch, Core/Driver.cs). Было: встаёт перед стрелкой («стрелка … стоит не по ходу — переведите её»).
         // if (IsManual(t) && !t.FaultBrakes) return null;
-        foreach (var sw in il.Switches.Values)
-        {
-            if (sw.MoveTimer > 0 || sw.Clamp.Length > 0 || sw.Cut) continue;
-            sw.Plus = !sw.Plus;
-            var s2 = next(head, t.Dir);
-            sw.Plus = !sw.Plus;
-            if (s2?.Section == null || s2.OffRails || s2.ManualOnly || !sw.Sections.Contains(s2.Section)) continue;   // [ИЗМЕНЕНО 03.12.2026] OffRails
-            il.CutSwitch(sw, t);
-            cutBy[t] = sw;
-            if (IsManual(t) && !t.FaultBrakes) DriverCutSwitch?.Invoke(t, sw);   // [ДОБАВЛЕНО 17.12.2026, третья правка]
-            return next(head, t.Dir);
-        }
-        return null;
+        // [ИЗМЕНЕНО 24.12.2026] взрезается именно та стрелка, что стоит не по ходу (WrongSwitch). Было: первая по списку, после перевода
+        // которой путь находился, — в том числе стрелка, которую поезд уже прошёл: с 6СП прямо по II на Копе вместо 12 взрезалась 6/8,
+        // и поезд оказывался на I пути. Не по ходу та, что переводится, заперта или уже взрезана, — поезд стоит (было — взрезал другую)
+        var sw = WrongSwitch(head, t.Dir);
+        if (sw == null || sw.MoveTimer > 0 || sw.Clamp.Length > 0 || sw.Cut) return null;
+        sw.Plus = !sw.Plus;
+        var s2 = next(head, t.Dir);
+        sw.Plus = !sw.Plus;
+        if (s2?.Section == null || s2.ManualOnly) return null;
+        il.CutSwitch(sw, t);
+        cutBy[t] = sw;
+        if (IsManual(t) && !t.FaultBrakes) DriverCutSwitch?.Invoke(t, sw);   // [ДОБАВЛЕНО 17.12.2026, третья правка]
+        return next(head, t.Dir);
     }
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Какая стрелка стоит не по ходу (переведи её — и путь по рельсам есть); null — не нашли.</summary>
+    // [ИЗМЕНЕНО 24.12.2026] поезд идёт туда, куда стрелки ведут сейчас (want), — ищем стрелку, которая мешает въехать именно на этот участок.
+    // Стрелки своего участка поезд уже прошёл: их — только если без них никак и участок назначения известен (большие участки схем из файла)
     RailSwitch WrongSwitch(TrackSection head, Dir dir)
     {
-        foreach (var sw in il.Switches.Values)
+        var now = next(head, dir);
+        if (now != null && !now.OffRails) return null;   // путь есть — мешать нечему
+        var want = now?.Section ?? Toward?.Invoke(head, dir);
+        foreach (bool own in new[] { false, true })
         {
-            sw.Plus = !sw.Plus;
-            var s2 = next(head, dir);
-            sw.Plus = !sw.Plus;
-            if (s2?.Section != null && !s2.OffRails && sw.Sections.Contains(s2.Section)) return sw;
+            if (own && want == null && Toward == null) break;
+            foreach (var sw in il.Switches.Values)
+            {
+                if (sw.Sections.Contains(head) != own) continue;
+                sw.Plus = !sw.Plus;
+                var s2 = next(head, dir);
+                sw.Plus = !sw.Plus;
+                if (s2?.Section == null || s2.OffRails || !sw.Sections.Contains(s2.Section)) continue;
+                if (want == null || s2.Section == want) return sw;
+            }
         }
         return null;
     }

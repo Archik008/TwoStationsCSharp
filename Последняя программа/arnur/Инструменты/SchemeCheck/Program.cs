@@ -30,6 +30,9 @@ static class Program
         // [ДОБАВЛЕНО 17.12.2026] бесшовное движение (Машинист 1.31): --drive файл.station.json
         int di = Array.IndexOf(args, "--drive");
         if (di >= 0) { Drive(args[di + 1], args.Length > di + 2 ? args[di + 2] : null); return; }
+        // [ДОБАВЛЕНО 24.12.2026] взрез: ту ли стрелку взрезает поезд — --cut файл.station.json …
+        int ci = Array.IndexOf(args, "--cut");
+        if (ci >= 0) { foreach (var f in args.Skip(ci + 1)) { var m = Build(f); CutCheck.Run(m.IL, m.Trains, Path.GetFileName(f)); } return; }
         // [ДОБАВЛЕНО 17.12.2026] поезд стоит у закрытого светофора: --stand файл.station.json участок R|L снимок.png
         int ti = Array.IndexOf(args, "--stand");
         if (ti >= 0) { Stand(args[ti + 1], args[ti + 2], args[ti + 3] == "R" ? Dir.Right : Dir.Left, args[ti + 4]); return; }

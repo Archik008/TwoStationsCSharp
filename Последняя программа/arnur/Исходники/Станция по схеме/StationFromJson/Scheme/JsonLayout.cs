@@ -670,8 +670,10 @@ public class JsonLayout
     //  ТОПОЛОГИЯ: куда поезд поедет из участка (по клеткам и положению стрелок)
     // =================================================================
     public TrackStep Next(TrackSection s, Dir d) => Step(s, d, live: true);
+    /// <summary>[ДОБАВЛЕНО 24.12.2026] Куда поезд уходит с участка при нынешних стрелках, даже если там стрелка не по ходу (взрез) — TrainSim.Toward.</summary>
+    public TrackSection Toward(TrackSection s, Dir d) => Step(s, d, live: true, blocked: true)?.Section;
 
-    TrackStep Step(TrackSection s, Dir d, bool live)
+    TrackStep Step(TrackSection s, Dir d, bool live, bool blocked = false)
     {
         if (s == null || !tilesOf.TryGetValue(s.Label, out var keys)) return null;
         bool right = d == Dir.Right;
@@ -717,7 +719,7 @@ public class JsonLayout
                     // проехать его не по рельсам нельзя (машинист в ручном режиме светофоры не смотрит)
                     var sig = SignalOn(key, d);
                     bool rails = PassesThrough(nb.Key, nb.InSide, nsec);
-                    if (sig == null && !rails) return;
+                    if (sig == null && !rails && !blocked) return;
                     cands.Add(new TrackStep { Section = nsec, Dir = d, Signal = sig, OffRails = !rails });
                     return;
                 }

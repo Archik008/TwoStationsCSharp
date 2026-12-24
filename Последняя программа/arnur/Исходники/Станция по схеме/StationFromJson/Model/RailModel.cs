@@ -30,6 +30,7 @@ public class RailModel
         Layout.Notes.InsertRange(0, notes);
         set.Times.Apply(IL);
         Trains = new TrainSim(IL, Layout.Next);
+        Trains.Toward = Layout.Toward;   // [ДОБАВЛЕНО 24.12.2026] взрез: какая стрелка мешает
         Layout.Trains = Trains;
         IL.ComputeAspects();
     }
