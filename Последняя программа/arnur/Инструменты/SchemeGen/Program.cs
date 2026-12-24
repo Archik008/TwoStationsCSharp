@@ -3,15 +3,21 @@ using StationEditor.Model;
 namespace SchemeGen;
 
 // [ДОБАВЛЕНО 14.12.2026] dotnet run -- [папка]  — пишет схемы в папку (по умолчанию Исходники\Станция по схеме\Станции)
+// [ДОБАВЛЕНО 24.12.2026] dotnet run -- --draft [папка] [--force] — черновики для конструктора (Копа, Чильбастау) в папку
+//   готовая_программа\Редактор_05_11\Станции. Дальше их правит пользователь, поэтому готовый файл не перезаписывается (--force — перезаписать)
 static class Program
 {
     static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         string root = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
-        string outDir = args.Length > 0 ? args[0] : Path.Combine(root, "Исходники", "Станция по схеме", "Станции");
+        bool draft = args.Contains("--draft"), force = args.Contains("--force");
+        string outDir = args.FirstOrDefault(a => !a.StartsWith("--")) ?? (draft
+            ? Path.Combine(root, "готовая_программа", "Редактор_05_11", "Станции")
+            : Path.Combine(root, "Исходники", "Станция по схеме", "Станции"));
+        var list = draft ? new Func<Builder>[] { Kopa.Make, Chilbastau.Make } : new Func<Builder>[] { KazybekBek.Make, Aksenger.Make };
         int bad = 0;
-        foreach (var make in new Func<Builder>[] { KazybekBek.Make, Aksenger.Make })
+        foreach (var make in list)
         {
             var b = make();
             var st = b.Build();
@@ -30,6 +36,7 @@ static class Program
             Console.WriteLine($"   стрелок {sws}, светофоров {all.Count} (поездных {all.Count(s => Core.IsTrainStart(s.Sig.Kind))}, " +
                               $"маневровых {all.Count(s => s.Sig.Kind == "shunt")}, проходных {all.Count(s => s.Sig.Kind == "block")})");
             var path = Path.Combine(outDir, $"Станция {b.Name}.station.json");
+            if (draft && !force && File.Exists(path)) { Console.WriteLine("   уже есть, не трогаю: " + path); continue; }
             StationFile.Save(st, path);
             Console.WriteLine("   записано: " + path);
         }
