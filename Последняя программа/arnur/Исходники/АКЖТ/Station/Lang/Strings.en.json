@@ -4079,5 +4079,19 @@
 "Двигатель заглушен": "Engine stopped",
 "Запуск / остановка двигателя": "Start / stop engine",
 "Двигатель не запущен — нажмите «🔑 Запуск двигателя»": "Engine not started — press «🔑 Start engine»",
-"двигатель запущен без звука": "engine started without sound"
+"двигатель запущен без звука": "engine started without sound",
+"Локомотив на макете (ESP, Wi-Fi):": "Locomotive on the layout (ESP, Wi-Fi):",
+"IP-адрес локомотива: его показывает ESP в мониторе порта, закрепите адрес в роутере": "Locomotive IP address: the ESP prints it in the serial monitor; reserve the address in the router",
+"Настоящий локомотив повторяет выбранный в списке: направление, скорость, разгон и торможение": "The real locomotive follows the one selected in the list: direction, speed, acceleration and braking",
+"Фары": "Headlights",
+"Фары локомотива на макете: вперёд — передние, назад — задние": "Headlights of the layout locomotive: forward — front, backward — rear",
+"⛔ Стоп макета": "⛔ Stop layout",
+"Остановить настоящий локомотив сразу. Поедет снова, когда локомотив на экране встанет и вы тронетесь ещё раз": "Stop the real locomotive at once. It will move again after the on-screen locomotive has stopped and you start off again",
+"Введите IP-адрес локомотива, например 192.168.0.50": "Enter the locomotive IP address, e.g. 192.168.0.50",
+"Локомотив не отвечает: включён ли он, тот ли адрес, та же ли сеть Wi-Fi": "The locomotive does not answer: check that it is on, the address is right and the Wi-Fi network is the same",
+"Локомотив на макете ведёт другой компьютер": "Another computer is driving the layout locomotive",
+"На связи, сигнал {0} дБм": "Online, signal {0} dBm",
+"Стоит: сначала остановите локомотив на экране": "Standing: first stop the locomotive on the screen",
+"№{0} · {1} · {2} %": "No. {0} · {1} · {2} %",
+"Не подключён.": "Not connected."
 }

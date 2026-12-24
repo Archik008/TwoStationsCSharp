@@ -181,17 +181,20 @@ public class DriverPanel : FlowLayoutPanel
         bEngine.Click += (_, _) => EngineToggle();
         tips.SetToolTip(bEngine, "Запустить двигатель локомотива (звук запуска) или заглушить его.\nФайл звука — «engine_sound=» в «пульт.txt»");
         ShowEngine();
-        gDrive.Controls.Add(bEngine);
+        // [ДОБАВЛЕНО 24.12.2026] двигатель и «🔊 Звук поезда» (её добавляет AddPultUi) — вместе: в кабине рядом, в левой панели — друг под другом
+        engineRow.Controls.Add(bEngine);
+        gDrive.Controls.Add(engineRow);
         gDrive.Controls.Add(lblMsg);
         // [ДОБАВЛЕНО 03.12.2026, седьмая правка] кнопки вагонов («+ грузовой», «+ пассажирский», «− вагон», группа gWag) убраны
         AddPultUi();   // [ДОБАВЛЕНО 02.12.2026]
+        AddEspUi();    // [ДОБАВЛЕНО 24.12.2026] настоящий локомотив на макете (после AddPultUi: настройки читает LoadPult)
         Controls.AddRange(SideOrder);
         speedTimer.Tick += (_, _) => TickSpeed();
         speedTimer.Start();
         Cab.Panel = this;
 
         DispatchLink.EventReceived += OnEvent;
-        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); speedTimer.Dispose(); pult?.Dispose(); EngineSound.Stop(); };   // [ИЗМЕНЕНО 17.12.2026] + звук двигателя
+        Disposed += (_, _) => { DispatchLink.EventReceived -= OnEvent; timer.Dispose(); speedTimer.Dispose(); pult?.Dispose(); esp?.Dispose(); EngineSound.Stop(); };   // [ИЗМЕНЕНО 17.12.2026] + звук двигателя
         timer.Tick += (_, _) => Poll();
         timer.Start();
         Fill();
@@ -205,7 +208,7 @@ public class DriverPanel : FlowLayoutPanel
     static FlowLayoutPanel Group() => new() { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = Padding.Empty };
 
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Части панели по порядку в левой панели окна (один монитор).</summary>
-    Control[] SideOrder => new Control[] { gHead, gList, gTask, gSpeed, gAls, gInfo, gDrive, gPult };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag; [ДОБАВЛЕНО 21.12.2026] gTask — задания
+    Control[] SideOrder => new Control[] { gHead, gList, gTask, gSpeed, gAls, gInfo, gDrive, gPult, gEsp };   // [ДОБАВЛЕНО 03.12.2026, седьмая правка] без gWag; [ДОБАВЛЕНО 21.12.2026] gTask — задания
 
     // ---------------- задания преподавателя  [ДОБАВЛЕНО 21.12.2026] ----------------
     // Список заданий этого машиниста (DriverTasks.cs): выбрать — внизу текст, условие и срок; «✔ Выполнил» — для задания без
@@ -302,7 +305,7 @@ public class DriverPanel : FlowLayoutPanel
     /// <summary>[ИЗМЕНЕНО 03.12.2026] Перенести в кабину только нужное машинисту. Размер — по монитору кабины r.
     /// [ИЗМЕНЕНО 03.12.2026, вторая правка] по удобству (CabView — колонки 24 / 56 / 20 %, строки 56 / 44 %):
     /// слева вверху — номер, где стоит, режим; посередине — спидометр, под ним — «Назад / Стоп / Вперёд» и ползунок
-    /// скорости, ниже — прицепка, отцепка, ответ станции; справа вверху — локомотивный светофор.
+    /// скорости, ниже — прицепка, отцепка, двигатель и звук поезда, ответ станции; справа вверху — локомотивный светофор.
     /// Остальное (список, «Взять / Отпустить», вагоны, пульт) остаётся в левой панели окна, на мониторе схем.</summary>
     public void ToCab(CabView v, Rectangle r)
     {
@@ -315,6 +318,7 @@ public class DriverPanel : FlowLayoutPanel
         int ah = (int)(r.Height * 0.56f);                                        // КЛУБ-У — «не большой, не маленький»
         als.Size = new Size((int)(ah * 0.24f), ah);   // [ДОБАВЛЕНО 07.12.2026] 7 огней (было 5): выше — 0,46 → 0,56, уже — 0,27 → 0,24   // [ИЗМЕНЕНО 03.12.2026, шестая правка] выше (0,42 → 0,46): надпись «КЛУБ-У»
         gAls.FlowDirection = FlowDirection.TopDown;
+        engineRow.FlowDirection = FlowDirection.LeftToRight;   // [ДОБАВЛЕНО 24.12.2026] в кабине — в одну строку
         int leftW = (int)(r.Width * CabView.LeftPart) - 50;                       // подписи — во всю левую колонку
         lblSel.MaximumSize = new Size(leftW, 0);
         lblTaskCab.MaximumSize = new Size(leftW, 0);   // [ДОБАВЛЕНО 21.12.2026]
@@ -337,6 +341,7 @@ public class DriverPanel : FlowLayoutPanel
     {
         ScaleUi(1f);
         gAls.FlowDirection = FlowDirection.LeftToRight;
+        engineRow.FlowDirection = FlowDirection.TopDown;   // [ДОБАВЛЕНО 24.12.2026] в узкой панели — друг под другом
         foreach (var g in new[] { gInfo, gDrive, gSpeed, gAls }) g.Anchor = AnchorStyles.Top | AnchorStyles.Left;
         if (slider.Parent != gDrive) { gDrive.Controls.Add(slider); gDrive.Controls.SetChildIndex(slider, 1); }   // под строкой хода
         if (InCab) { SuspendLayout(); foreach (var g in SideOrder) Controls.Add(g); ResumeLayout(); }   // по порядку (Add своего — в конец)
@@ -394,6 +399,7 @@ public class DriverPanel : FlowLayoutPanel
             // [ИЗМЕНЕНО 03.12.2026] задана ползунком — она
             target = l.Kmh != 0 ? LocoKmh(l) : (l.Consist.Count > 0 ? 25f : 40f) * (float)(2.0 / Math.Max(0.25, l.Step));   // [ИЗМЕНЕНО 03.12.2026, четвёртая правка] −1 — 0
             moveDir = l.Dir == l.Cab ? "вперёд ▶" : "◀ назад";
+            moveSign = l.Dir == l.Cab ? 1 : -1;   // [ДОБАВЛЕНО 24.12.2026]
         }
         float dt = speedTimer.Interval / 1000f;
         speed = target > speed ? Math.Min(target, speed + 8 * dt) : Math.Max(target, speed - 15 * dt);
@@ -405,9 +411,11 @@ public class DriverPanel : FlowLayoutPanel
             TickLever(l, realDt);
             speed = (float)vKmh;
             if (vDir != 0) moveDir = vDir > 0 ? "вперёд ▶" : "◀ назад";
+            if (vDir != 0) moveSign = vDir;       // [ДОБАВЛЕНО 24.12.2026]
         }
         string text = l == null ? "" : speed > 0.5f ? $"№{l.N} · {L.T(moveDir)}" : L.F("№{0} · стоит", l.N);
         gauge.SetSpeed(speed, text);
+        TickEsp(l);    // [ДОБАВЛЕНО 24.12.2026] настоящий локомотив — за спидометром
     }
 
     static FlowLayoutPanel Row(params Control[] cs)
@@ -693,6 +701,7 @@ public class DriverPanel : FlowLayoutPanel
     string soundPath = TrainSound.DefaultPath;   // [ДОБАВЛЕНО 07.12.2026] «sound=» в «пульт.txt»
     // [ДОБАВЛЕНО 17.12.2026] двигатель: кнопка «🔑 Запуск двигателя», запущен ли, что на кнопке сейчас, файл звука («engine_sound=»)
     Button bEngine;
+    readonly FlowLayoutPanel engineRow = Group();   // [ДОБАВЛЕНО 24.12.2026] «Запуск двигателя» и «Звук поезда»
     bool engineOn;
     string engineShown;
     string enginePath = EngineSound.DefaultPath;
@@ -720,7 +729,7 @@ public class DriverPanel : FlowLayoutPanel
         bSound.MouseLeave += (_, _) => { if (Control.MouseButtons == MouseButtons.None) { soundMouse = false; SoundStop(); } };
         ShowSound();
         tips.SetToolTip(bSound, "Звук поезда, пока кнопка нажата (на пульте — кнопка BTN3). Файл — «sound=» в «пульт.txt»");
-        gPult.Controls.Add(bSound);
+        engineRow.Controls.Add(bSound);   // [ИЗМЕНЕНО 24.12.2026] на пульт машиниста (в кабину, второй монитор); было — gPult, на мониторе схем
         gPult.Controls.Add(lblPult);
         gPult.Controls.Add(lblKeys);
         LoadPult();
@@ -756,6 +765,11 @@ public class DriverPanel : FlowLayoutPanel
                 else if (k == "pot" && v is "1" or "2") potNo = v[0] - '0';   // [ИЗМЕНЕНО 03.12.2026, девятая правка]
                 else if (k == "sound" && v.Length > 0) soundPath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 07.12.2026]
                 else if (k == "engine_sound" && v.Length > 0) enginePath = Path.IsPathRooted(v) ? v : Path.Combine(AppContext.BaseDirectory, v);   // [ДОБАВЛЕНО 17.12.2026]
+                // [ДОБАВЛЕНО 24.12.2026] локомотив на макете (ESP)
+                else if (k == "loco_ip") locoIp = v;
+                else if (k == "loco_on") locoOn = v == "1";
+                else if (k == "loco_lights") locoLights = v == "1";
+                else if (k == "loco_invert") locoInvert = v == "1";
                 // [ИЗМЕНЕНО 07.12.2026, третья правка] с какой секунды звучать: auto — тихое начало отрезается само
                 else if (k == "sound_from")
                     TrainSound.From = double.TryParse(v.Replace(',', '.'), System.Globalization.NumberStyles.Float,
@@ -805,6 +819,12 @@ public class DriverPanel : FlowLayoutPanel
                 "brake2=" + Num(brake2),
                 "# 1-я, 2-я, 3-я ходовые позиции — до скольких процентов предельной скорости локомотива разгоняют",
                 "pos_percent=" + string.Join(",", posPct),
+                "# [ДОБАВЛЕНО 24.12.2026] настоящий локомотив на макете (ESP по Wi-Fi): адрес, подключаться при запуске, фары;",
+                "# loco_invert=1 — локомотив стоит на рельсах наоборот (поменять «вперёд» и «назад»)",
+                "loco_ip=" + locoIp,
+                "loco_on=" + (locoOn ? 1 : 0),
+                "loco_lights=" + (locoLights ? 1 : 0),
+                "loco_invert=" + (locoInvert ? 1 : 0),
                 "# кнопки пульта с рычагами: B1, B2 — тумблер 1 (одно / другое положение), B3 — кнопка «Сигнал», B4, B5 — тумблер 2",
             };
             for (int i = 0; i < btnAction.Length; i++) lines.Add($"b{i + 1}={btnAction[i]}");
@@ -1127,6 +1147,105 @@ public class DriverPanel : FlowLayoutPanel
         slider.TargetMode = true;
         if (!slider.Dragging) slider.Value = PosTarget(max);
         slider.Actual = (int)Math.Round(vKmh);
+    }
+
+    // ---------------- настоящий локомотив на макете (ESP8266, Wi-Fi)  [ДОБАВЛЕНО 24.12.2026] ----------------
+    //  Повторяет локомотив, выбранный в списке: едет, когда едет он, с той же долей предельной скорости, что на спидометре (разгон, выбег
+    //  и торможение — те же, с пультом и без). Ведётся выбранный и не чужой. Подключили или выбрали другой локомотив, а он на экране едет, —
+    //  настоящий ждёт, пока тот встанет (espArmed): сам с места не срывается. Светофоры и стрелки настоящий локомотив не
+    //  останавливают — решает машинист. «⛔ Стоп макета» — встать сразу. Адрес и настройки — loco_… в «пульт.txt».
+
+    readonly FlowLayoutPanel gEsp = Group();
+    readonly TextBox tbEsp = new() { Width = 118, Margin = new Padding(3, 5, 3, 2) };
+    readonly Button bEsp = new() { Text = "Подключить", AutoSize = true, Margin = new Padding(2) };
+    readonly CheckBox cbLights = new() { Text = "Фары", AutoSize = true, Margin = new Padding(4, 8, 8, 2) };
+    readonly Label lblEsp = new() { AutoSize = true, MaximumSize = new Size(262, 0), Margin = new Padding(3, 2, 3, 6) };
+    EspLoco esp;
+    string locoIp = "";
+    bool locoOn, locoLights, locoInvert, espArmed;
+    int espN = -1;          // какой локомотив (номер) повторяем
+    int moveSign = 1;       // куда едет выбранный: 1 — вперёд (по кабине), −1 — назад; встал — последнее
+
+    void AddEspUi()
+    {
+        gEsp.Controls.Add(new Label { Text = "Локомотив на макете (ESP, Wi-Fi):", AutoSize = true, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), Margin = new Padding(3, 10, 3, 2) });
+        tbEsp.Text = locoIp;
+        tbEsp.PlaceholderText = "192.168.0.50";
+        tips.SetToolTip(tbEsp, "IP-адрес локомотива: его показывает ESP в мониторе порта, закрепите адрес в роутере");
+        tips.SetToolTip(bEsp, "Настоящий локомотив повторяет выбранный в списке: направление, скорость, разгон и торможение");
+        bEsp.Click += (_, _) => { if (esp != null) EspOff(); else EspOn(); };
+        tbEsp.KeyDown += (_, e) => { if (e.KeyCode == Keys.Enter && esp == null) { e.SuppressKeyPress = true; EspOn(); } };
+        gEsp.Controls.Add(Row(tbEsp, bEsp));
+        cbLights.Checked = locoLights;
+        cbLights.CheckedChanged += (_, _) => { locoLights = cbLights.Checked; SavePult(); };
+        tips.SetToolTip(cbLights, "Фары локомотива на макете: вперёд — передние, назад — задние");
+        var bHalt = new Button { Text = "⛔ Стоп макета", AutoSize = true, Margin = new Padding(2), BackColor = Color.FromArgb(200, 60, 50), ForeColor = Color.White };
+        bHalt.Click += (_, _) => EspHalt();
+        tips.SetToolTip(bHalt, "Остановить настоящий локомотив сразу. Поедет снова, когда локомотив на экране встанет и вы тронетесь ещё раз");
+        gEsp.Controls.Add(Row(cbLights, bHalt));
+        gEsp.Controls.Add(lblEsp);
+        ShowEsp("");
+        if (locoOn && EspLoco.ParseIp(locoIp) != null) EspOn();
+    }
+
+    void EspOn()
+    {
+        if (EspLoco.ParseIp(tbEsp.Text) is not { } ip) { ShowEsp("Введите IP-адрес локомотива, например 192.168.0.50"); return; }
+        try { esp = new EspLoco(ip); }
+        catch (Exception ex) { esp = null; ShowEsp(ex.Message); return; }
+        (locoIp, locoOn, espN, espArmed) = (ip.ToString(), true, -1, false);
+        tbEsp.Text = locoIp;
+        tbEsp.Enabled = false;
+        bEsp.Text = L.T("Отключить");
+        SavePult();
+    }
+
+    void EspOff()
+    {
+        esp?.Dispose();   // шлёт «стоп»
+        esp = null;
+        locoOn = false;
+        tbEsp.Enabled = true;
+        bEsp.Text = L.T("Подключить");
+        SavePult();
+        ShowEsp("");
+    }
+
+    /// <summary>«⛔ Стоп макета»: настоящий — сразу, локомотив на экране — обычным «Стоп».</summary>
+    void EspHalt()
+    {
+        espArmed = false;
+        esp?.Send(0, 0, false, false);
+        if (Selected() is { Drive: true } l && l.Driver == Net.Me) Send("d_move", ("dir", "stop"));
+    }
+
+    /// <summary>Раз в 0,1 с из TickSpeed: что сейчас делает выбранный локомотив — настоящему.</summary>
+    void TickEsp(Loco l)
+    {
+        if (esp == null) return;
+        bool mine = l != null && (l.Driver == Net.Me || l.Driver.Length == 0);   // свободный станция отдаёт по первой же команде
+        if (l != null && (!mine || l.N != espN)) { espN = mine ? l.N : -1; espArmed = false; }
+        if (mine && !l.Drive && speed < 0.5f) espArmed = true;
+        int percent = mine && espArmed && speed >= 0.5f ? Math.Clamp((int)Math.Round(speed * 100 / MaxOf(l)), 1, 100) : 0;
+        int way = locoInvert ? -moveSign : moveSign;
+        esp.Send(percent > 0 ? way : 0, percent, locoLights && way > 0, locoLights && way < 0);
+        ShowEsp(esp.Error.Length > 0 ? esp.Error
+              : !esp.Online ? "Локомотив не отвечает: включён ли он, тот ли адрес, та же ли сеть Wi-Fi"
+              : esp.Busy ? "Локомотив на макете ведёт другой компьютер"
+              : L.F("На связи, сигнал {0} дБм", esp.Rssi) + "\n" +
+                (l == null ? L.T("Выберите локомотив в списке")
+                 : !mine ? L.T("Его ведёт другой машинист.")
+                 : !espArmed ? L.T("Стоит: сначала остановите локомотив на экране")
+                 : percent == 0 ? L.F("№{0} · стоит", l.N)
+                 : L.F("№{0} · {1} · {2} %", l.N, L.T(moveSign > 0 ? "вперёд" : "назад"), percent)),
+              esp.Error.Length == 0 && esp.Online && !esp.Busy);
+    }
+
+    void ShowEsp(string text, bool ok = false)
+    {
+        text = text.Length == 0 ? L.T("Не подключён.") : L.T(text);
+        if (lblEsp.Text != text) lblEsp.Text = text;
+        lblEsp.ForeColor = ok ? Color.DarkGreen : esp == null && text == L.T("Не подключён.") ? SystemColors.ControlText : Color.DarkRed;
     }
 
     /// <summary>[ДОБАВЛЕНО 07.12.2026] Звук поезда (кнопка пульта «sound», «🔊 Звук поезда» в окне).
