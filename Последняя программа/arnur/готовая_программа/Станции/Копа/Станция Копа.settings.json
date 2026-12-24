@@ -1,0 +1,36 @@
+{
+  "format": "station-scheme-settings",
+  "lines": {
+    "IЧГП": {
+      "dir": "L",
+      "title": "Чильбастау, путь I"
+    },
+    "IIЧГП": {
+      "dir": "R",
+      "title": "Чильбастау, путь II"
+    },
+    "IНГП": {
+      "dir": "L",
+      "title": "Жирен-Айгыр, путь I"
+    },
+    "IIНГП": {
+      "dir": "R",
+      "title": "Жирен-Айгыр, путь II"
+    }
+  },
+  "neighbors": {
+    "left": "chilbastau-kopa",
+    "leftName": "Чильбастау",
+    "leftTracks": {
+      "I": "23БУ",
+      "II": "4БУ"
+    },
+    "right": "zhiren",
+    "rightName": "Жирен-Айгыр",
+    "rightTracks": {
+      "I": "7БУ",
+      "II": "26БУ"
+    },
+    "trainNumbers": 950
+  }
+}

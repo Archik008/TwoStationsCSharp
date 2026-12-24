@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- [ДОБАВЛЕНО 24.12.2026] Перегон Чильбастау – Копа. Своего кода нет: программа собирается из «Станции по схеме»
+       (Общие_файлы.props), станция — в файле «Перегон Чильбастау-Копа.station.json» рядом (рисуется в редакторе станций). -->
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AssemblyName>ChilbastauKopa</AssemblyName>
+    <RootNamespace>StationApp</RootNamespace>
+    <ApplicationHighDpiMode>SystemAware</ApplicationHighDpiMode>
+    <ForceDesignerDpiUnaware>true</ForceDesignerDpiUnaware>
+  </PropertyGroup>
+
+  <!-- имя на сервере (его видит ДНЦ) и файл схемы рядом с exe — читает FixedStation.cs -->
+  <ItemGroup>
+    <AssemblyMetadata Include="StationId" Value="chilbastau-kopa" />
+    <AssemblyMetadata Include="StationFile" Value="Перегон Чильбастау-Копа.station.json" />
+  </ItemGroup>
+
+  <Import Project="..\..\Станция по схеме\StationFromJson\Общие_файлы.props" />
+</Project>

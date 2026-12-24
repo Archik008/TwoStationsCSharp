@@ -50,6 +50,10 @@ public class ZhirenLayout : HandLayout
         AddLine("Казыбек Бек, путь I", Dir.Left, X(2100), X(2400), YII + 100, INGP, PerIR);
         AddLine("Казыбек Бек, путь II", Dir.Right, X(2100), X(2400), YII + 150, IINGP, PerIIR);
         Join(Dir.Right, "zhiren-aigyr", "Перегон Жирен-Айгыр", ("I", PerIR, X(2410), YI), ("II", PerIIR, X(2410), YII));
+        // [ДОБАВЛЕНО 24.12.2026] слева — станция Копа (схемы перегона между ними пока нет — стык прямо станция к станции)
+        AddLine("Копа, путь I", Dir.Left, X(80), X(400), YII + 130, IChGP, PerIL);
+        AddLine("Копа, путь II", Dir.Right, X(80), X(400), YII + 180, IIChGP, PerIIL);
+        Join(Dir.Left, "kopa", "Копа", ("I", PerIL, X(80), YI), ("II", PerIIL, X(80), YII));
         Neighbors.TrainNumbers = 600;
         foreach (var r in View.Routes) r.Pieces = RoutePainter.Compute(G, r);
 

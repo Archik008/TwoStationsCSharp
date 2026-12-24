@@ -16,6 +16,9 @@ call "%~dp0Исходники\Аксенгер\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Перегон Жирен-Айгыр\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Чемолган\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Жирен-Айгыр\build_exe.bat" x || goto fail
+call "%~dp0Исходники\Чильбастау\build_exe.bat" x || goto fail
+call "%~dp0Исходники\Перегон Чильбастау-Копа\build_exe.bat" x || goto fail
+call "%~dp0Исходники\Копа\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Перегон Чемолган-Аксенгир\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Сортировочная\build_exe.bat" x || goto fail
 call "%~dp0Исходники\Студент\build_exe.bat" x || goto fail

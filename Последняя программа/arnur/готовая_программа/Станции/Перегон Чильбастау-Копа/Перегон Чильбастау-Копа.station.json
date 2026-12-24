@@ -1,0 +1,794 @@
+{
+  "format": "station-editor",
+  "version": 1,
+  "name": "Перегон Чильбастау – Копа",
+  "tiles": {
+    "0,4": {
+      "t": "exit",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "1,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "2,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "3БУ"
+    },
+    "3,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "3",
+          "id": 2,
+          "fixed": true
+        }
+      ]
+    },
+    "4,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "5,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "6,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "7,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "5БУ"
+    },
+    "8,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "5",
+          "id": 4,
+          "fixed": true
+        }
+      ]
+    },
+    "9,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "10,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "11,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "12,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "7БУ"
+    },
+    "13,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "7",
+          "id": 6,
+          "fixed": true
+        }
+      ]
+    },
+    "14,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "15,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "16,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "17,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "9БУ"
+    },
+    "18,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "9",
+          "id": 8,
+          "fixed": true
+        }
+      ]
+    },
+    "19,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "20,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "21,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "22,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "11БУ"
+    },
+    "23,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "13БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "11",
+          "id": 10,
+          "fixed": true
+        }
+      ]
+    },
+    "24,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "13БУ"
+    },
+    "25,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "13БУ"
+    },
+    "26,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "13БУ"
+    },
+    "27,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "13БУ"
+    },
+    "28,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "15БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "13",
+          "id": 12,
+          "fixed": true
+        }
+      ]
+    },
+    "29,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "15БУ"
+    },
+    "30,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "15БУ"
+    },
+    "31,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "15БУ"
+    },
+    "32,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "15БУ"
+    },
+    "33,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "17БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "15",
+          "id": 14,
+          "fixed": true
+        }
+      ]
+    },
+    "34,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "17БУ"
+    },
+    "35,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "17БУ"
+    },
+    "36,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "17БУ"
+    },
+    "37,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "17БУ"
+    },
+    "38,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "19БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "17",
+          "id": 16,
+          "fixed": true
+        }
+      ]
+    },
+    "39,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "19БУ"
+    },
+    "40,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "19БУ"
+    },
+    "41,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "19БУ"
+    },
+    "42,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "19БУ"
+    },
+    "43,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "21БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "19",
+          "id": 18,
+          "fixed": true
+        }
+      ]
+    },
+    "44,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "21БУ"
+    },
+    "45,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "21БУ"
+    },
+    "46,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "21БУ"
+    },
+    "47,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "21БУ"
+    },
+    "48,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "23БУ",
+      "sigs": [
+        {
+          "dir": "L",
+          "kind": "block",
+          "name": "21",
+          "id": 20,
+          "fixed": true
+        }
+      ]
+    },
+    "49,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "23БУ"
+    },
+    "50,4": {
+      "t": "straight",
+      "v": 0,
+      "sec": "23БУ"
+    },
+    "51,4": {
+      "t": "exit",
+      "v": 1,
+      "sec": "23БУ"
+    },
+    "0,6": {
+      "t": "exit",
+      "v": 0,
+      "sec": "26БУ"
+    },
+    "1,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "26БУ"
+    },
+    "2,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "26БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "24",
+          "id": 1,
+          "fixed": true
+        }
+      ]
+    },
+    "3,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "24БУ"
+    },
+    "4,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "24БУ"
+    },
+    "5,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "24БУ"
+    },
+    "6,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "24БУ"
+    },
+    "7,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "24БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "22",
+          "id": 3,
+          "fixed": true
+        }
+      ]
+    },
+    "8,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "22БУ"
+    },
+    "9,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "22БУ"
+    },
+    "10,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "22БУ"
+    },
+    "11,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "22БУ"
+    },
+    "12,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "22БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "20",
+          "id": 5,
+          "fixed": true
+        }
+      ]
+    },
+    "13,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "20БУ"
+    },
+    "14,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "20БУ"
+    },
+    "15,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "20БУ"
+    },
+    "16,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "20БУ"
+    },
+    "17,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "20БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "18",
+          "id": 7,
+          "fixed": true
+        }
+      ]
+    },
+    "18,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "18БУ"
+    },
+    "19,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "18БУ"
+    },
+    "20,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "18БУ"
+    },
+    "21,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "18БУ"
+    },
+    "22,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "18БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "16",
+          "id": 9,
+          "fixed": true
+        }
+      ]
+    },
+    "23,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "16БУ"
+    },
+    "24,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "16БУ"
+    },
+    "25,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "16БУ"
+    },
+    "26,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "16БУ"
+    },
+    "27,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "16БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "14",
+          "id": 11,
+          "fixed": true
+        }
+      ]
+    },
+    "28,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "14БУ"
+    },
+    "29,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "14БУ"
+    },
+    "30,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "14БУ"
+    },
+    "31,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "14БУ"
+    },
+    "32,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "14БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "12",
+          "id": 13,
+          "fixed": true
+        }
+      ]
+    },
+    "33,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "34,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "35,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "36,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ"
+    },
+    "37,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "12БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "10",
+          "id": 15,
+          "fixed": true
+        }
+      ]
+    },
+    "38,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "39,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "40,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "41,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ"
+    },
+    "42,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "10БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "8",
+          "id": 17,
+          "fixed": true
+        }
+      ]
+    },
+    "43,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "44,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "45,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "46,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ"
+    },
+    "47,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "8БУ",
+      "sigs": [
+        {
+          "dir": "R",
+          "kind": "block",
+          "name": "6",
+          "id": 19,
+          "fixed": true
+        }
+      ]
+    },
+    "48,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "49,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "50,6": {
+      "t": "straight",
+      "v": 0,
+      "sec": "6БУ"
+    },
+    "51,6": {
+      "t": "exit",
+      "v": 1,
+      "sec": "6БУ"
+    }
+  },
+  "sections": {
+    "3БУ": {
+      "type": "line"
+    },
+    "26БУ": {
+      "type": "line"
+    },
+    "5БУ": {
+      "type": "line"
+    },
+    "24БУ": {
+      "type": "line"
+    },
+    "7БУ": {
+      "type": "line"
+    },
+    "22БУ": {
+      "type": "line"
+    },
+    "9БУ": {
+      "type": "line"
+    },
+    "20БУ": {
+      "type": "line"
+    },
+    "11БУ": {
+      "type": "line"
+    },
+    "18БУ": {
+      "type": "line"
+    },
+    "13БУ": {
+      "type": "line"
+    },
+    "16БУ": {
+      "type": "line"
+    },
+    "15БУ": {
+      "type": "line"
+    },
+    "14БУ": {
+      "type": "line"
+    },
+    "17БУ": {
+      "type": "line"
+    },
+    "12БУ": {
+      "type": "line"
+    },
+    "19БУ": {
+      "type": "line"
+    },
+    "10БУ": {
+      "type": "line"
+    },
+    "21БУ": {
+      "type": "line"
+    },
+    "8БУ": {
+      "type": "line"
+    },
+    "23БУ": {
+      "type": "line"
+    },
+    "6БУ": {
+      "type": "line"
+    }
+  },
+  "texts": {
+    "0,1": {
+      "text": "← Ст. Чильбастау",
+      "size": 16
+    },
+    "43,1": {
+      "text": "Ст. Копа →",
+      "size": 16
+    },
+    "48,8": {
+      "text": "КТСМ 3941",
+      "size": 13
+    }
+  },
+  "objects": {},
+  "even": "R",
+  "numbering": "parity",
+  "autoNumbers": false,
+  "labels": []
+}

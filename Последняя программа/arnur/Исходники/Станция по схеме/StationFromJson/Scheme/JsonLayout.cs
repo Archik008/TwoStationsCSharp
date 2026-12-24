@@ -173,6 +173,15 @@ public class JsonLayout : ILinkLayout
         int gap = int.MaxValue;
         for (int i = 1; i < rows.Count; i++) gap = Math.Min(gap, rows[i] - rows[i - 1]);
         if (gap != int.MaxValue && gap > 0) CY = Math.Clamp(RowStep / gap, TC.Cell, 80f);
+        // [ДОБАВЛЕНО 24.12.2026] есть соседние станции — между путями перегона (I и II) у края схемы ровно RowStep, иначе у ДНЦ на стыке
+        // второй путь шёл ступенькой (Копа: короткий тупик у 30СО стоит через одну строку, и вся схема вытягивалась по высоте)
+        foreach (var tracks in new[] { Set.Neighbors?.LeftTracks, Set.Neighbors?.RightTracks })
+        {
+            if (tracks == null) continue;
+            var ends = St.Tiles.Where(p => p.Value.T == "exit" && tracks.ContainsValue(p.Value.Sec ?? ""))
+                               .Select(p => TC.Parse(p.Key).Y).Distinct().OrderBy(y => y).ToList();
+            if (ends.Count > 1) { CY = Math.Clamp(RowStep / (ends[1] - ends[0]), TC.Cell, 80f); break; }
+        }
     }
 
     float X(int gx) => (gx - minX + 1) * CX;
@@ -590,6 +599,10 @@ public class JsonLayout : ILinkLayout
             foreach (var (e, s) in sigs)
                 if (compSecs.Contains(SecOfTile(e.Key)) && ((s.Kind == SignalKind.Automatic && e.Sig.Kind is not ("humprep" or "barrier")) || e.Sig.Kind is "entry" or "other")) dirs.Add(s.Dir);
             // [ИЗМЕНЕНО 14.12.2026] + чужой (входной соседней станции): по схеме одного перегона на неправильный путь въезжают к НД / ЧД соседа
+            // [ДОБАВЛЕНО 24.12.2026] путь идёт от одного соседа до другого (схема одного перегона) — направление есть всегда: входные светофоры
+            // нарисованы у самих станций, копий здесь может и не быть (Чильбастау – Копа)
+            bool Joint(Dictionary<string, string> tracks) => tracks != null && tracks.Values.Any(comp.Contains);
+            if (Joint(Set.Neighbors?.LeftTracks) && Joint(Set.Neighbors?.RightTracks)) { dirs.Add(Dir.Left); dirs.Add(Dir.Right); }
             if (dirs.Count < 2) continue;      // путь перегона только в одну сторону (двухпутный) — направление не меняется
 
             var ordered = comp.OrderBy(n => tilesOf[n].Min(k => TC.Parse(k).X)).ToList();

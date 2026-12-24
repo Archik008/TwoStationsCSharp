@@ -15,7 +15,7 @@ static class Program
         string outDir = args.FirstOrDefault(a => !a.StartsWith("--")) ?? (draft
             ? Path.Combine(root, "готовая_программа", "Редактор_05_11", "Станции")
             : Path.Combine(root, "Исходники", "Станция по схеме", "Станции"));
-        var list = draft ? new Func<Builder>[] { Kopa.Make, Chilbastau.Make } : new Func<Builder>[] { KazybekBek.Make, Aksenger.Make };
+        var list = draft ? new Func<Builder>[] { Kopa.Make, Chilbastau.Make } : new Func<Builder>[] { KazybekBek.Make, Aksenger.Make, PeregonKopa.Make };
         int bad = 0;
         foreach (var make in list)
         {
@@ -36,6 +36,8 @@ static class Program
             Console.WriteLine($"   стрелок {sws}, светофоров {all.Count} (поездных {all.Count(s => Core.IsTrainStart(s.Sig.Kind))}, " +
                               $"маневровых {all.Count(s => s.Sig.Kind == "shunt")}, проходных {all.Count(s => s.Sig.Kind == "block")})");
             var path = Path.Combine(outDir, $"Станция {b.Name}.station.json");
+            // [24.12.2026] перегон — рядом со своей программой, как «Перегон Жирен-Айгыр»
+            if (make == PeregonKopa.Make) path = Path.Combine(root, "Исходники", "Перегон Чильбастау-Копа", "Перегон Чильбастау-Копа.station.json");
             if (draft && !force && File.Exists(path)) { Console.WriteLine("   уже есть, не трогаю: " + path); continue; }
             StationFile.Save(st, path);
             Console.WriteLine("   записано: " + path);
