@@ -462,6 +462,7 @@ public static class Radio
         consist = Shunting.ConsistWire(t),   // [ДОБАВЛЕНО 23.10.2026, этап 7] натурный лист
         driver = t.Driver, drive = t.Drive, cab = t.Cab.ToString(), placed = t.Placed,   // [ДОБАВЛЕНО 01.12.2026] машинист ведёт дальше у соседа
         kmh = t.DriveKmh,   // [ДОБАВЛЕНО 03.12.2026] скорость ползунка машиниста
+        alsRed = t.AlsRed,   // [ДОБАВЛЕНО 25.12.2026] проехал красный на границе — у соседа на КЛУБ-У тоже красный
     };
 
     public static void ApplyPassport(VirtualTrain t, JsonElement d)
@@ -479,6 +480,7 @@ public static class Radio
         t.Drive = B("drive");
         t.Placed = B("placed");
         t.DriveKmh = I("kmh");   // [ДОБАВЛЕНО 03.12.2026]
+        t.AlsRed = B("alsRed");   // [ДОБАВЛЕНО 25.12.2026] старая программа соседа не присылает — нет красного
         if (Enum.TryParse<Dir>(S("cab"), out var cab)) t.Cab = cab;
     }
 

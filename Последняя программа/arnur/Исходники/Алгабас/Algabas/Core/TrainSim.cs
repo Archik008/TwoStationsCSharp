@@ -116,7 +116,7 @@ public class VirtualTrain
     /// <summary>[ДОБАВЛЕНО 01.12.2026] Поставлен вручную (ДСП, преподаватель — TrainSim.Spawn), не по расписанию: в ручном
     /// режиме его, как и локомотив, ведёт машинист.</summary>
     public bool Placed;
-    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист, Core/Driver.cs): поезд проехал поездной светофор
+    /// <summary>[ДОБАВЛЕНО 03.12.2026] Локомотивный светофор (машинист, Core/Driver.cs): поезд проехал светофор
     /// с запрещающим показанием — на локомотивном красный, пока не проедет следующий поездной светофор.</summary>
     public bool AlsRed;
     /// <summary>[ДОБАВЛЕНО 03.12.2026] Скорость, которую задал машинист ползунком, км/ч (0 — не задана: участок за
@@ -650,6 +650,7 @@ public class TrainSim
         if (step.Exit)
         {
             if (danger != null) DriverPassedAtDanger?.Invoke(t, step.Signal, danger);   // [ДОБАВЛЕНО 10.12.2026]
+            if (step.Signal != null && step.Signal.Dir == t.Dir) AlsPassed(t, step);   // [ДОБАВЛЕНО 25.12.2026] до Exited: соседу — в паспорте поезда
             t.Leaving = true;
             t.Waiting = "";
             il.Say($"Поезд №{t.Number} проследовал {step.Signal?.Label ?? ""} и уходит на {step.ExitName}", LogKind.Train);
@@ -696,8 +697,8 @@ public class TrainSim
         }
 
         // [ДОБАВЛЕНО 03.12.2026] локомотивный светофор: проехал поездной светофор — красный, если он был запрещающим
-        if (step.Signal != null && step.Signal.Dir == t.Dir && !step.Signal.IsShuntOnly)
-            t.AlsRed = !t.Shunting && Driver.AlsCode(step.Signal.Aspect) == "ry";
+        // [ИЗМЕНЕНО 25.12.2026] и у маневрового локомотива, и красный маневровый светофор. Было: только поездной режим и поездные светофоры
+        if (step.Signal != null && step.Signal.Dir == t.Dir) AlsPassed(t, step);
         if (danger != null) DriverPassedAtDanger?.Invoke(t, step.Signal, danger);   // [ДОБАВЛЕНО 10.12.2026] нарушение машиниста
         t.Waiting = "";
         t.ManualWhy = "";   // [ДОБАВЛЕНО 03.12.2026]
@@ -750,6 +751,43 @@ public class TrainSim
         return null;
     }
 
+    /// <summary>[ДОБАВЛЕНО 25.12.2026] Светофор, по которому показывает КЛУБ-У (Core/Driver.cs, Als): ближайший впереди по ходу. Поездной
+    /// или красный маневровый; маневровому — ещё и лунно-белый. Синий и погашенный маневровый — мимо: дальше может быть красный поездной. Красный маневровый внутри
+    /// заданного маршрута — не в счёт: состав проезжает его по маршруту (см. SignalStop).</summary>
+    public RailSignal CabSignal(VirtualTrain t, int max = 40)
+    {
+        var sec = t.Head;
+        var dir = t.Dir;
+        for (int i = 0; sec != null && i < max; i++)
+        {
+            var step = next(sec, dir);
+            if (step == null) return null;
+            if (step.Signal is { } s && s.Dir == dir &&
+                (!s.IsShuntOnly || (s.Aspect == Aspect.Red ? !ShuntInRoute(t, step) : t.Shunting && s.Aspect == Aspect.White))) return s;
+            if (step.Exit || step.Buffer || step.Section == null) return null;
+            sec = step.Section;
+            dir = step.Dir;
+        }
+        return null;
+    }
+
+    /// <summary>[ДОБАВЛЕНО 25.12.2026] Голова проезжает светофор: запрещающий — на КЛУБ-У красный, пока не проедет следующий разрешающий.</summary>
+    static void AlsPassed(VirtualTrain t, TrackStep step)
+    {
+        var s = step.Signal;
+        if (s.IsShuntOnly)
+        {
+            if (s.Aspect == Aspect.Red && !ShuntInRoute(t, step)) t.AlsRed = true;
+            else if (t.Shunting && s.Aspect == Aspect.White) t.AlsRed = false;   // манёвры разрешены
+        }
+        else t.AlsRed = Driver.AlsCode(s.Aspect) == "ry" && !(t.Shunting && s.Aspect is Aspect.White or Aspect.Dark);
+    }
+
+    /// <summary>Маневровый светофор внутри заданного маршрута (не с него начинается): состав его не касается.</summary>
+    static bool ShuntInRoute(VirtualTrain t, TrackStep step) =>
+        step.Signal.IsShuntOnly && step.Section != null && step.Section.LockedBy != null &&
+        step.Section.LockedBy.Shunting == t.Shunting && step.Section.LockedBy.Start != step.Signal;
+
     /// <summary>[ДОБАВЛЕНО 07.12.2026] Светофоры впереди по ходу поезда — до count штук, по тем же шагам топологии, что SignalAhead
     /// (через стрелки, как стоят сейчас). Для КЛУБ-У (АЛС-ЕН): сколько блок-участков свободно впереди. Кончились
     /// (упор, уход со схемы, стрелка не по ходу) — сколько нашлось.</summary>
@@ -782,9 +820,7 @@ public class TrainSim
         // поездной проезжает его в поездном маршруте, маневровый — в маневровом.
         // [ИЗМЕНЕНО 27.11.2026] кроме светофора, с которого этот маршрут начинается: перед ним ждут открытия (было —
         // состав уезжал, едва маршрут замкнулся, светофор уже не открывался и маршрут не размыкался за ним никогда)
-        bool shuntInRoute = s.IsShuntOnly && step.Section != null && step.Section.LockedBy != null &&
-                            step.Section.LockedBy.Shunting == t.Shunting && step.Section.LockedBy.Start != s;
-        if (shuntInRoute) return null;
+        if (ShuntInRoute(t, step)) return null;   // [ИЗМЕНЕНО 25.12.2026] условие — в ShuntInRoute (оно же для КЛУБ-У)
         // [ДОБАВЛЕНО 13.11.2026] горочный и его повторитель: роспуск (жёлтый, жёлтый и зелёный, зелёный) — для любого состава
         if ((s.Hump != null || s.RepeatOf != null) && a is Aspect.Yellow or Aspect.YellowGreen or Aspect.Green) return null;
 
